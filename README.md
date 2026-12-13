@@ -19,10 +19,10 @@
 
 ## Opción 1 (Recomendada si no tienes GPU potente): Google Colab GRATIS
 
-1. Graba un video lento caminando por el espacio (1–2 min en 1080p/4K) o toma **50–150 fotos** con 70–80% de traslape.
+1. Graba un video lento caminando por el espacio (1–2 min en 1080p/4K) **o usa tus fotos dispersas (10–60 fotos con poco traslape / *wide-baseline*)**.
 2. Haz clic aquí para abrir el notebook directo en Colab: [**Abrir Arch3D Studio en Google Colab**](https://colab.research.google.com/github/Ziggy97/arch3d-studio/blob/main/colab/Arch3D_Studio_Colab.ipynb)
 3. Ve a **Entorno de ejecución → Cambiar tipo de entorno de ejecución → GPU T4**.
-4. Ejecuta las 7 celdas en orden (~8 a 15 minutos en total).
+4. En la **Celda 4** el modo `Auto` selecciona **VGGT (Sin COLMAP, CVPR 2025 Best Paper)** automáticamente cuando tienes `<= 50` fotos dispersas (o puedes elegir **DUSt3R** o **COLMAP** manualmente), y la **Celda 5** activa `--pose_opt` para refinar las poses durante el entrenamiento 3DGS.
 5. Descarga `espacio_arquitectonico.splat` (~10–25 MB) y arrástralo directamente dentro de `viewer/index.html`.
 
 ---
@@ -47,11 +47,14 @@ arch3d view ./demo_pabellon/pabellon_demo.splat
 # 3. Extraer frames más nítidos de un video o carpeta de fotos (filtra blur + duplicados)
 arch3d ingest ./mi_recorrido.mp4 -w ./mi_casa --frames 120 --max-size 1600
 
-# 4. Resolver cámaras 3D con COLMAP / pycolmap + auto-nivelación de suelo
+# 4a. Resolver cámaras 3D con COLMAP (video o 60+ fotos con mucho traslape)
 arch3d sfm -w ./mi_casa
 
-# 5. Entrenar 3D Gaussian Splatting (gsplat en NVIDIA CUDA, o Brush en Mac/AMD/Intel sin CUDA)
-arch3d train -w ./mi_casa --preset balanced --backend auto
+# 4b. O resolver cámaras SIN COLMAP con VGGT / DUSt3R (10-60 fotos dispersas / wide-baseline!)
+arch3d pose-free -w ./mi_casa --engine vggt
+
+# 5. Entrenar 3D Gaussian Splatting (usa --preset sparse_arch tras VGGT/DUSt3R para activar --pose_opt)
+arch3d train -w ./mi_casa --preset sparse_arch --backend auto
 
 # 6. Limpiar floaters y comprimir .ply -> .splat (~8x más ligero para web)
 arch3d optimize ./mi_casa/trained/model_raw.ply -o ./mi_casa/export --center --flip-y-up
@@ -59,8 +62,8 @@ arch3d optimize ./mi_casa/trained/model_raw.ply -o ./mi_casa/export --center --f
 # 7. Empaquetar recorrido web listo para enviar a un cliente o subir a Netlify Drop
 arch3d pack ./mi_casa/export/espacio_3d.splat -o ./recorrido_cliente --title "Casa Patio 3D"
 
-# O todo en un solo comando:
-arch3d pipeline ./mi_recorrido.mp4 -w ./mi_casa --preset balanced
+# O todo en un solo comando (elige VGGT automáticamente si <= 50 fotos, si no COLMAP):
+arch3d pipeline ./mis_26_fotos -w ./mi_casa
 ```
 
 ---

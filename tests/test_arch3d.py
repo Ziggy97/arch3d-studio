@@ -210,8 +210,91 @@ def test_colab_notebook_valid_json_and_python_syntax() -> None:
     assert nb["nbformat"] == 4
     assert len(nb["cells"]) >= 7
 
+    full_text = ""
     for idx, cell in enumerate(nb["cells"]):
         if cell["cell_type"] == "code":
             code = "".join(cell["source"])
+            full_text += code + "\n"
             # Verificar que cada celda de Colab sea Python sintácticamente válido
             ast.parse(code, filename=f"colab_cell_{idx}.py")
+
+    assert "VGGT" in full_text
+    assert "--pose_opt" in full_text
+    assert "DUSt3R" in full_text
+
+
+def test_vggt_intrinsic_rescaling_landscape_and_portrait() -> None:
+    from arch3d.pose_free import rescale_vggt_intrinsics
+
+    # Foto horizontal 1600x1200 -> max_dim=1600, pad top=200 -> y1=200*(518/1600)=64.75
+    k_518 = np.array([[420.0, 0.0, 259.0], [0.0, 420.0, 259.0], [0.0, 0.0, 1.0]])
+    scale = 518.0 / 1600.0
+    orig_coord = np.array([0.0, 200.0 * scale, 518.0, 1400.0 * scale, 1600.0, 1200.0])
+    w, h, fx, fy, cx, cy = rescale_vggt_intrinsics(k_518, orig_coord, vggt_size=518)
+    assert (w, h) == (1600, 1200)
+    assert np.isclose(fx, 420.0 * (1600.0 / 518.0), atol=1e-3)
+    assert np.isclose(cx, 800.0, atol=1e-2)
+    assert np.isclose(cy, 600.0, atol=1e-2)
+
+    # Foto vertical 1200x1600 -> pad left=200 -> x1=200*(518/1600)=64.75
+    orig_port = np.array([200.0 * scale, 0.0, 1400.0 * scale, 518.0, 1200.0, 1600.0])
+    w2, h2, fx2, fy2, cx2, cy2 = rescale_vggt_intrinsics(k_518, orig_port, vggt_size=518)
+    assert (w2, h2) == (1200, 1600)
+    assert np.isclose(cx2, 600.0, atol=1e-2)
+    assert np.isclose(cy2, 800.0, atol=1e-2)
+
+
+def test_pose_free_colmap_binary_and_nerfstudio_export(tmp_path: Path) -> None:
+    from arch3d.pose_free import _export_pose_free_dataset, read_colmap_binary_summary
+
+    raw_imgs = []
+    for i in range(4):
+        p = tmp_path / f"raw_{i}.jpg"
+        _make_sharp_arch_photo(seed=300 + i, size=(640, 480)).save(p)
+        raw_imgs.append(p)
+
+    # 4 poses sintéticas (OpenCV world-to-camera) desplazadas en círculo
+    w2c = np.repeat(np.eye(4, dtype=np.float64)[None], 4, axis=0)
+    for i in range(4):
+        w2c[i, 0, 3] = float(i - 1.5)
+        w2c[i, 2, 3] = 4.0
+
+    intr = [(640, 480, 520.0, 520.0, 320.0, 240.0) for _ in range(4)]
+    rng = np.random.default_rng(12)
+    pts_xyz = rng.normal(0.0, 1.0, size=(350, 3)).astype(np.float32)
+    pts_rgb = rng.integers(0, 255, size=(350, 3), dtype=np.uint8)
+
+    ws = tmp_path / "ws_pf"
+    rep = _export_pose_free_dataset(
+        engine="vggt",
+        workspace=ws,
+        image_paths=raw_imgs,
+        w2c_list=w2c,
+        intrinsics_orig=intr,
+        pts_xyz=pts_xyz,
+        pts_rgb=pts_rgb,
+        align_gravity=True,
+        max_points=200,
+    )
+    assert rep.registered_images == 4
+    assert rep.num_points3d == 200
+    assert Path(rep.transforms_json).exists()
+    assert Path(rep.sparse_ply).exists()
+
+    summary = read_colmap_binary_summary(Path(rep.sparse_dir))
+    assert summary["num_cameras"] == 4
+    assert summary["num_images"] == 4
+    assert summary["num_points3d"] == 200
+    assert summary["cameras"][0]["width"] == 640
+    assert summary["images"][0]["name"] == "frame_0001.jpg"
+
+    ns = json.loads(Path(rep.transforms_json).read_text(encoding="utf-8"))
+    assert len(ns["frames"]) == 4
+    assert ns["ply_file_path"] == "sparse_pc.ply"
+
+    # Verificar CLI pose-free --help
+    runner = CliRunner()
+    res = runner.invoke(cli_main, ["pose-free", "--help"])
+    assert res.exit_code == 0
+    assert "VGGT" in res.output
+

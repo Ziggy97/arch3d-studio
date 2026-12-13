@@ -50,6 +50,18 @@ PRESETS: Dict[str, Dict[str, object]] = {
         "cap_max": 1_200_000,
         "use_bilateral_grid": True,
         "data_factor": 1,
+        "pose_opt": False,
+        "test_every": 8,
+    },
+    "sparse_arch": {
+        "description": "Fotos dispersas / wide-baseline con VGGT/DUSt3R (~4-6 min en T4, refina poses)",
+        "max_steps": 10000,
+        "strategy": "mcmc",
+        "cap_max": 550_000,
+        "use_bilateral_grid": True,
+        "data_factor": 1,
+        "pose_opt": True,
+        "test_every": 9999,
     },
 }
 
@@ -179,7 +191,9 @@ def train_gsplat(
     use_bilateral_grid: Optional[bool] = None,
     data_factor: Optional[int] = None,
     antialiased: bool = True,
-    pose_opt: bool = False,
+    pose_opt: Optional[bool] = None,
+    pose_opt_lr: float = 1e-4,
+    test_every: Optional[int] = None,
 ) -> TrainReport:
     """Entrena 3D Gaussian Splatting usando `nerfstudio-project/gsplat`."""
     if preset not in PRESETS:
@@ -193,6 +207,8 @@ def train_gsplat(
         use_bilateral_grid if use_bilateral_grid is not None else cfg["use_bilateral_grid"]
     )
     factor = int(data_factor if data_factor is not None else cfg["data_factor"])
+    do_pose_opt = bool(pose_opt if pose_opt is not None else cfg.get("pose_opt", False))
+    holdout = int(test_every if test_every is not None else cfg.get("test_every", 8))
 
     ds_dir = Path(dataset_dir).expanduser().resolve()
     out_dir = Path(output_dir).expanduser().resolve()
@@ -213,6 +229,8 @@ def train_gsplat(
         str(out_dir),
         "--max_steps",
         str(steps),
+        "--test_every",
+        str(holdout),
         "--save_ply",
         "--ply_steps",
         str(steps),
@@ -229,8 +247,8 @@ def train_gsplat(
         cmd.append("--use_bilateral_grid")
     if antialiased:
         cmd.append("--antialiased")
-    if pose_opt:
-        cmd.append("--pose_opt")
+    if do_pose_opt:
+        cmd.extend(["--pose_opt", "--pose_opt_lr", str(pose_opt_lr)])
 
     subprocess.run(cmd, check=True)
 

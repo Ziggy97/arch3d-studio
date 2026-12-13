@@ -16,6 +16,7 @@ from .capture_guide import CAPTURE_GUIDE_ES
 from .demo_scene import export_demo_pavilion
 from .ingest import ingest_media
 from .optimize import optimize_splat_file
+from .pose_free import run_dust3r_pose_free, run_vggt_pose_free
 from .server import pack_web_tour, serve_viewer
 from .sfm import run_sfm
 from .train import PRESETS, detect_best_backend, export_dense_mesh, train_brush, train_gsplat
@@ -143,12 +144,57 @@ def cmd_sfm(
         console.print(f"[yellow]⚠ {w}[/yellow]")
 
 
+@main.command("pose-free")
+@click.option("-w", "--workspace", required=True, help="Carpeta de trabajo que contiene `images/`.")
+@click.option("--engine", type=click.Choice(["vggt", "dust3r"]), default="vggt", help="Motor sin COLMAP (VGGT recomendado para 10-60 fotos dispersas).")
+@click.option("--conf-percentile", default=35.0, type=float, help="Percentil de confianza mínima en VGGT (mayor = nube más limpia).")
+@click.option("--max-points", default=100_000, type=int, help="Máximo de puntos 3D iniciales para 3DGS.")
+@click.option("--scene-graph", default="complete", type=click.Choice(["complete", "swin-5", "oneref"]), help="Grafo de pares para DUSt3R.")
+@click.option("--no-align", is_flag=True, help="Desactivar auto-nivelación horizontal por gravedad.")
+def cmd_pose_free(
+    workspace: str,
+    engine: str,
+    conf_percentile: float,
+    max_points: int,
+    scene_graph: str,
+    no_align: bool,
+) -> None:
+    """Estima poses de cámara y nube 3D SIN COLMAP (VGGT / DUSt3R) para fotos dispersas."""
+    with console.status(f"[bold cyan]Estimando cámaras y geometría 3D sin COLMAP ({engine.upper()})..."):
+        if engine == "dust3r":
+            report = run_dust3r_pose_free(
+                workspace_dir=workspace,
+                scene_graph=scene_graph,
+                max_points=max_points,
+                align_gravity=not no_align,
+            )
+        else:
+            report = run_vggt_pose_free(
+                workspace_dir=workspace,
+                conf_percentile=conf_percentile,
+                max_points=max_points,
+                align_gravity=not no_align,
+            )
+
+    table = Table(title=f"Reconstrucción Sin COLMAP ({report.engine.upper()})")
+    table.add_column("Métrica", style="cyan")
+    table.add_column("Valor", style="white")
+    table.add_row("Cámaras estimadas", f"{report.registered_images}/{report.total_images} (100%)")
+    table.add_row("Puntos 3D iniciales", f"{report.num_points3d:,}")
+    table.add_row("Auto-nivelación de suelo", "Sí" if report.gravity_aligned else "No")
+    table.add_row("Dataset COLMAP binario", report.sparse_dir)
+    table.add_row("Dataset Nerfstudio", report.transforms_json)
+    console.print(table)
+    console.print("[green]Tip:[/green] Entrena con [bold]arch3d train -w " + workspace + " --preset sparse_arch[/bold] (activa --pose_opt automáticamente).")
+
+
 @main.command("train")
 @click.option("-w", "--workspace", required=True, help="Carpeta de trabajo con `dataset/` (o ruta directa al dataset).")
 @click.option("--backend", type=click.Choice(["auto", "gsplat", "brush"]), default="auto")
 @click.option("--preset", type=click.Choice(list(PRESETS.keys())), default="balanced")
 @click.option("--steps", default=None, type=int, help="Sobrescribir número de pasos de entrenamiento.")
 @click.option("--max-splats", default=None, type=int, help="Límite máximo de splats.")
+@click.option("--pose-opt/--no-pose-opt", default=None, help="Refinar poses de cámara durante 3DGS (ideal tras VGGT/DUSt3R).")
 @click.option("--also-mesh", is_flag=True, help="Además reconstruir malla 3D densa (.obj/.glb) con MVS+Poisson.")
 def cmd_train(
     workspace: str,
@@ -156,6 +202,7 @@ def cmd_train(
     preset: str,
     steps: Optional[int],
     max_splats: Optional[int],
+    pose_opt: Optional[bool],
     also_mesh: bool,
 ) -> None:
     """Entrena el modelo 3D Gaussian Splatting (gsplat CUDA o Brush sin CUDA)."""
@@ -188,6 +235,7 @@ def cmd_train(
             preset=preset,
             max_steps=steps,
             cap_max=max_splats,
+            pose_opt=pose_opt,
         )
 
     console.print(f"[green]✓ Modelo entrenado guardado en:[/green] {report.ply_path}")
@@ -285,6 +333,7 @@ def cmd_pack(model_path: str, output: str, title: str) -> None:
 @click.option("-w", "--workspace", default="./proyecto_arch3d", help="Carpeta de salida del proyecto.")
 @click.option("--frames", default=120, type=int, help="Frames a extraer si la entrada es video.")
 @click.option("--max-size", default=1600, type=int, help="Resolución máxima de imágenes (px).")
+@click.option("--sfm-engine", type=click.Choice(["auto", "colmap", "vggt", "dust3r"]), default="auto", help="Motor de cámaras: auto elige VGGT si <= 50 fotos.")
 @click.option("--preset", type=click.Choice(list(PRESETS.keys())), default="balanced")
 @click.option("--backend", type=click.Choice(["auto", "gsplat", "brush"]), default="auto")
 @click.option("--also-mesh", is_flag=True, help="Generar también malla 3D texturizada (.obj/.glb).")
@@ -294,32 +343,55 @@ def cmd_pipeline(
     workspace: str,
     frames: int,
     max_size: int,
+    sfm_engine: str,
     preset: str,
     backend: str,
     also_mesh: bool,
     pack_tour: bool,
 ) -> None:
-    """Ejecuta TODO el flujo en un solo comando: Fotos/Video -> SfM -> 3DGS -> Web Tour."""
+    """Ejecuta TODO el flujo en un solo comando: Fotos/Video -> SfM/VGGT -> 3DGS -> Web Tour."""
     ws = Path(workspace).expanduser().resolve()
     console.rule("[bold cyan]1/4 — Ingesta y filtro anti-desenfoque[/bold cyan]")
     ing = ingest_media(input_path, ws, target_frames=frames, max_size=max_size)
     console.print(f"✓ {ing.kept_frames} imágenes nítidas listas ({ing.output_resolution[0]}x{ing.output_resolution[1]}).")
 
-    console.rule("[bold cyan]2/4 — Reconstrucción de cámaras 3D (SfM)[/bold cyan]")
-    sfm = run_sfm(ws, matcher=ing.recommended_matcher)
-    console.print(f"✓ {sfm.registered_images}/{sfm.total_images} cámaras alineadas ({sfm.num_points3d:,} puntos 3D).")
+    chosen_sfm = sfm_engine
+    if chosen_sfm == "auto":
+        chosen_sfm = "vggt" if ing.kept_frames <= 50 else "colmap"
+
+    console.rule(f"[bold cyan]2/4 — Reconstrucción de cámaras 3D ({chosen_sfm.upper()})[/bold cyan]")
+    used_pose_free = chosen_sfm in ("vggt", "dust3r")
+    if chosen_sfm == "vggt":
+        pf = run_vggt_pose_free(ws)
+        dataset_dir = pf.dataset_dir
+        console.print(f"✓ VGGT estimó {pf.registered_images}/{pf.total_images} cámaras ({pf.num_points3d:,} puntos 3D).")
+    elif chosen_sfm == "dust3r":
+        pf = run_dust3r_pose_free(ws)
+        dataset_dir = pf.dataset_dir
+        console.print(f"✓ DUSt3R estimó {pf.registered_images}/{pf.total_images} cámaras ({pf.num_points3d:,} puntos 3D).")
+    else:
+        sfm = run_sfm(ws, matcher=ing.recommended_matcher)
+        dataset_dir = sfm.undistorted_dir
+        console.print(f"✓ COLMAP alineó {sfm.registered_images}/{sfm.total_images} cámaras ({sfm.num_points3d:,} puntos 3D).")
 
     console.rule("[bold cyan]3/4 — Entrenamiento 3D Gaussian Splatting[/bold cyan]")
     chosen = detect_best_backend() if backend == "auto" else backend
+    eff_preset = "sparse_arch" if (used_pose_free and preset == "balanced") else preset
     if chosen == "brush":
-        tr = train_brush(sfm.undistorted_dir, ws / "trained", preset=preset)
+        tr = train_brush(dataset_dir, ws / "trained", preset=eff_preset)
     else:
-        tr = train_gsplat(sfm.undistorted_dir, ws / "trained", preset=preset)
+        tr = train_gsplat(
+            dataset_dir,
+            ws / "trained",
+            preset=eff_preset,
+            pose_opt=True if used_pose_free else None,
+            test_every=9999 if used_pose_free else None,
+        )
     console.print(f"✓ Modelo 3DGS entrenado: {tr.ply_path}")
 
     if also_mesh:
         console.print("[cyan]Exportando malla densa texturizada...[/cyan]")
-        export_dense_mesh(sfm.undistorted_dir, ws / "mesh")
+        export_dense_mesh(dataset_dir, ws / "mesh")
 
     console.rule("[bold cyan]4/4 — Limpieza de floaters, compresión web y empaquetado[/bold cyan]")
     opt = optimize_splat_file(
