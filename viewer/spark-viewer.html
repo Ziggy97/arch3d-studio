@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Arch3D Studio — Visor Spark 2.4 + Three.js (PLY / SPZ / SPLAT / GLB)</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #131416;
+      color: #f4f1ea;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #hud {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      z-index: 10;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+    .bar {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: rgba(19, 20, 23, 0.84);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(244, 241, 234, 0.12);
+    }
+    .btn {
+      border: 1px solid rgba(244, 241, 234, 0.15);
+      background: rgba(255, 255, 255, 0.06);
+      color: #f4f1ea;
+      border-radius: 6px;
+      padding: 6px 11px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .btn-accent { background: #d89b48; border-color: #d89b48; color: #131416; }
+    #status { font-size: 12px; color: #b5b1a8; font-family: ui-monospace, monospace; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+      "@sparkjsdev/spark": "https://sparkjs.dev/releases/spark/2.4.0/spark.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <div class="bar">
+      <strong style="letter-spacing:0.05em;">ARCH3D · SPARK 2.4 ENGINE</strong>
+      <span id="status">Listo — arrastra .ply / .spz / .splat / .ksplat / .sog / .glb</span>
+    </div>
+    <div class="bar">
+      <input id="file-in" type="file" accept=".ply,.spz,.splat,.ksplat,.sog,.glb,.gltf" hidden />
+      <button id="btn-open" class="btn btn-accent">Abrir modelo 3D</button>
+      <button id="btn-flip" class="btn">Voltear 180°</button>
+      <button id="btn-reset" class="btn">Reencuadrar</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+    import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
+
+    const DEFAULT_AUTO_MODEL = "";
+    const statusEl = document.getElementById("status");
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x131416);
+
+    const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.05, 500);
+    camera.position.set(5, 2.8, 6);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+
+    // Iluminación para mallas .glb/.gltf
+    scene.add(new THREE.HemisphereLight(0xfff8ee, 0x262930, 1.4));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    dirLight.position.set(8, 14, 10);
+    scene.add(dirLight);
+
+    const grid = new THREE.GridHelper(24, 24, 0xd89b48, 0x2a2d33);
+    scene.add(grid);
+
+    const spark = new SparkRenderer({ renderer });
+    scene.add(spark);
+
+    let currentObj = null;
+    let flipped = false;
+
+    function clearCurrent() {
+      if (!currentObj) return;
+      scene.remove(currentObj);
+      if (typeof currentObj.dispose === "function") currentObj.dispose();
+      currentObj = null;
+    }
+
+    function frameBox(box) {
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const rad = Math.max(1.0, size.length() * 0.5);
+      controls.target.copy(center);
+      camera.position.set(center.x + rad * 1.1, center.y + rad * 0.45, center.z + rad * 1.2);
+      controls.update();
+    }
+
+    async function loadUrlOrBytes({ name, url, fileBytes }) {
+      clearCurrent();
+      flipped = false;
+      statusEl.textContent = `Cargando ${name}...`;
+      const lower = name.toLowerCase();
+
+      if (lower.endsWith(".glb") || lower.endsWith(".gltf")) {
+        const loader = new GLTFLoader();
+        const gltf = url
+          ? await loader.loadAsync(url)
+          : await new Promise((res, rej) => loader.parse(fileBytes, "", res, rej));
+        currentObj = gltf.scene;
+        scene.add(currentObj);
+        frameBox(new THREE.Box3().setFromObject(currentObj));
+        statusEl.textContent = `Malla cargada: ${name}`;
+        return;
+      }
+
+      const opts = url ? { url, lod: true } : { fileBytes, fileName: name, lod: true };
+      const splats = new SplatMesh(opts);
+      scene.add(splats);
+      currentObj = splats;
+      await splats.initialized;
+      frameBox(splats.getBoundingBox(true));
+      statusEl.textContent = `${name} (${splats.numSplats.toLocaleString("es-ES")} splats · Spark LoD)`;
+    }
+
+    document.getElementById("btn-open").addEventListener("click", () => document.getElementById("file-in").click());
+    document.getElementById("file-in").addEventListener("change", async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      await loadUrlOrBytes({ name: f.name, fileBytes: await f.arrayBuffer() });
+    });
+
+    document.getElementById("btn-flip").addEventListener("click", () => {
+      if (!currentObj) return;
+      flipped = !flipped;
+      currentObj.rotation.x = flipped ? Math.PI : 0;
+    });
+
+    document.getElementById("btn-reset").addEventListener("click", () => {
+      if (!currentObj) return;
+      const box = typeof currentObj.getBoundingBox === "function"
+        ? currentObj.getBoundingBox(true)
+        : new THREE.Box3().setFromObject(currentObj);
+      frameBox(box);
+    });
+
+    window.addEventListener("dragover", (e) => e.preventDefault());
+    window.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      const f = e.dataTransfer.files[0];
+      if (!f) return;
+      await loadUrlOrBytes({ name: f.name, fileBytes: await f.arrayBuffer() });
+    });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    const params = new URLSearchParams(window.location.search);
+    const autoUrl = params.get("model") || DEFAULT_AUTO_MODEL;
+    if (autoUrl) {
+      loadUrlOrBytes({ name: autoUrl.split("/").pop(), url: autoUrl });
+    }
+
+    renderer.setAnimationLoop(() => {
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>

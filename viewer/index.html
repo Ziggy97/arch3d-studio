@@ -1,0 +1,2438 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Arch3D Studio — Visor Arquitectónico 3D Gaussian Splatting</title>
+  <link rel="icon" href="data:," />
+  <meta name="description" content="Visor arquitectónico 3D Gaussian Splatting en tiempo real con caminata en primera persona, medición métrica 3D, calibración de escala y carga local de archivos .ply y .splat." />
+  <style>
+    :root {
+      --bg-studio: #131416;
+      --surface: rgba(19, 20, 23, 0.84);
+      --surface-solid: #17181c;
+      --surface-elevated: rgba(29, 31, 36, 0.9);
+      --border: rgba(244, 241, 234, 0.11);
+      --border-strong: rgba(244, 241, 234, 0.22);
+      --text: #f4f1ea;
+      --text-muted: #9e9b93;
+      --accent: #d89b48;
+      --accent-hover: #e6ae5f;
+      --accent-dim: rgba(216, 155, 72, 0.16);
+      --danger: #d96459;
+      --ok: #5bb381;
+      --radius: 10px;
+      --radius-sm: 6px;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-studio);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    #viewport {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #viewport.grabbing { cursor: grabbing; }
+    #viewport.measuring { cursor: crosshair; }
+
+    #overlay-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 5;
+    }
+
+    /* Barra superior */
+    .topbar {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    .topbar-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+      background: var(--surface);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 6px 10px;
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding-right: 10px;
+      border-right: 1px solid var(--border);
+    }
+
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: linear-gradient(145deg, #d89b48, #9c6725);
+      display: grid;
+      place-items: center;
+      color: #131416;
+      font-weight: 800;
+      font-size: 11px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 650;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text);
+    }
+
+    .telemetry {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+      padding: 0 4px;
+    }
+
+    .telemetry strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.08s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      background: rgba(255, 255, 255, 0.1);
+      border-color: var(--border-strong);
+    }
+
+    .btn:active { transform: translateY(1px); }
+
+    .btn-accent {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #141517;
+      font-weight: 650;
+    }
+
+    .btn-accent:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn.active {
+      background: var(--accent-dim);
+      border-color: rgba(216, 155, 72, 0.65);
+      color: #f3c47d;
+    }
+
+    .btn-danger {
+      border-color: rgba(217, 100, 89, 0.4);
+      color: #f0958d;
+    }
+
+    /* Panel inspector derecho */
+    .inspector {
+      position: fixed;
+      top: 66px;
+      right: 14px;
+      bottom: 76px;
+      width: 286px;
+      z-index: 18;
+      background: var(--surface);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.42);
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+    }
+
+    .inspector.collapsed {
+      transform: translateX(310px);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-bottom: 1px solid var(--border);
+      padding: 6px;
+      gap: 4px;
+    }
+
+    .tab-btn {
+      appearance: none;
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 7px 6px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .tab-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+    .tab-btn.active {
+      background: rgba(255, 255, 255, 0.09);
+      color: var(--text);
+    }
+
+    .inspector-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .inspector-body::-webkit-scrollbar { width: 5px; }
+    .inspector-body::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.16);
+      border-radius: 4px;
+    }
+
+    .tab-pane { display: none; flex-direction: column; gap: 14px; }
+    .tab-pane.active { display: flex; }
+
+    .section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .section:last-child { border-bottom: none; padding-bottom: 0; }
+
+    .section-title {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .control-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .control-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: var(--text);
+    }
+
+    .control-val {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent);
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+      height: 4px;
+    }
+
+    input[type="text"], input[type="number"] {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text);
+      padding: 6px 8px;
+      font-size: 12px;
+      font-family: var(--font-sans);
+      outline: none;
+    }
+
+    input[type="text"]:focus, input[type="number"]:focus {
+      border-color: var(--accent);
+    }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+
+    .swatch-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .swatch {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text);
+      font-size: 11px;
+    }
+
+    .swatch.active { border-color: var(--accent); background: var(--accent-dim); }
+    .swatch-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      flex-shrink: 0;
+    }
+
+    .item-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .list-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+    }
+
+    .list-item button.link-btn {
+      background: none;
+      border: none;
+      color: var(--text);
+      cursor: pointer;
+      text-align: left;
+      flex: 1;
+      font-size: 12px;
+      padding: 0;
+    }
+
+    .list-item button.link-btn:hover { color: var(--accent); }
+
+    .list-item .del-btn {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-size: 13px;
+      padding: 0 3px;
+    }
+
+    .list-item .del-btn:hover { color: var(--danger); }
+
+    /* Dock inferior de navegación */
+    .dock {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 6px 8px;
+      box-shadow: 0 10px 34px rgba(0, 0, 0, 0.45);
+      max-width: calc(100vw - 24px);
+      overflow-x: auto;
+    }
+
+    .dock-sep {
+      width: 1px;
+      height: 20px;
+      background: var(--border);
+      flex-shrink: 0;
+      margin: 0 2px;
+    }
+
+    /* Ayuda de teclas en esquina inferior izquierda */
+    .hint-box {
+      position: fixed;
+      left: 14px;
+      bottom: 74px;
+      z-index: 15;
+      background: var(--surface);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 7px 10px;
+      font-size: 11px;
+      color: var(--text-muted);
+      pointer-events: none;
+      line-height: 1.5;
+    }
+
+    .hint-box kbd {
+      display: inline-block;
+      padding: 0 4px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.09);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 10px;
+    }
+
+    /* Etiquetas 3D de medición */
+    .measure-label {
+      position: absolute;
+      transform: translate(-50%, -125%);
+      background: rgba(19, 20, 23, 0.92);
+      border: 1px solid var(--accent);
+      color: #f7d299;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 650;
+      padding: 3px 7px;
+      border-radius: 5px;
+      white-space: nowrap;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    }
+
+    .measure-dot {
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      margin: -5px 0 0 -5px;
+      border-radius: 50%;
+      background: var(--accent);
+      border: 2px solid #131416;
+      box-shadow: 0 0 0 2px rgba(216, 155, 72, 0.45);
+    }
+
+    /* Zona de arrastrar archivo */
+    .drop-overlay {
+      position: fixed;
+      inset: 16px;
+      z-index: 50;
+      border: 2px dashed var(--accent);
+      border-radius: 14px;
+      background: rgba(19, 20, 23, 0.88);
+      backdrop-filter: blur(10px);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-align: center;
+      pointer-events: none;
+    }
+
+    .drop-overlay.visible { display: flex; }
+    .drop-overlay h2 { margin: 0; font-size: 20px; color: var(--text); }
+    .drop-overlay p { margin: 0; font-size: 13px; color: var(--text-muted); }
+
+    /* Toast de notificaciones */
+    .toast {
+      position: fixed;
+      top: 66px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      z-index: 40;
+      background: var(--surface-solid);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (max-width: 760px) {
+      .telemetry { display: none; }
+      .hint-box { display: none; }
+      .inspector { width: calc(100vw - 28px); max-width: 320px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="viewport"></canvas>
+
+  <svg id="overlay-svg" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;"></svg>
+  <div id="overlay-layer"></div>
+
+  <!-- Barra superior -->
+  <header class="topbar">
+    <div class="topbar-group">
+      <div class="brand">
+        <div class="brand-mark">A3D</div>
+        <h1>Arch3D Studio</h1>
+      </div>
+      <div class="telemetry">
+        <span id="stat-scene"><strong>Pabellón Demo</strong></span>
+        <span><strong id="stat-count">0</strong> splats</span>
+        <span><strong id="stat-fps">--</strong> FPS</span>
+        <span><strong id="stat-lens">35 mm</strong></span>
+      </div>
+    </div>
+
+    <div class="topbar-group">
+      <input type="file" id="file-input" accept=".ply,.splat" hidden />
+      <button id="btn-upload" class="btn btn-accent" title="Cargar archivo .ply o .splat desde tu computadora">
+        Cargar .PLY / .SPLAT
+      </button>
+      <button id="btn-screenshot" class="btn" title="Guardar captura PNG de la vista actual">PNG</button>
+      <button id="btn-toggle-panel" class="btn active" title="Mostrar u ocultar panel de herramientas">Panel</button>
+    </div>
+  </header>
+
+  <!-- Panel lateral derecho -->
+  <aside id="inspector" class="inspector">
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="tab-camera">Cámara</button>
+      <button class="tab-btn" data-tab="tab-scene">Escena</button>
+      <button class="tab-btn" data-tab="tab-tools">Medidas / Tour</button>
+    </div>
+
+    <div class="inspector-body">
+      <!-- TAB CÁMARA -->
+      <div id="tab-camera" class="tab-pane active">
+        <div class="section">
+          <div class="section-title">Lente arquitectónica (FOV)</div>
+          <div class="grid-3">
+            <button class="btn" data-fov="74">24 mm</button>
+            <button class="btn active" data-fov="54">35 mm</button>
+            <button class="btn" data-fov="40">50 mm</button>
+          </div>
+          <div class="control-row">
+            <div class="control-head">
+              <span>Campo visual</span>
+              <span id="val-fov" class="control-val">54°</span>
+            </div>
+            <input id="sl-fov" type="range" min="25" max="95" step="1" value="54" />
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Velocidad de caminata (FPS)</div>
+          <div class="control-row">
+            <div class="control-head">
+              <span>Desplazamiento</span>
+              <span id="val-speed" class="control-val">3.2 m/s</span>
+            </div>
+            <input id="sl-speed" type="range" min="0.5" max="12" step="0.1" value="3.2" />
+          </div>
+          <div class="grid-2">
+            <button id="btn-eye-height" class="btn">Altura ojos 1.65m</button>
+            <button id="btn-reframe" class="btn">Reencuadrar</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Vistas arquitectónicas</div>
+          <div class="grid-2">
+            <button class="btn" data-preset="perspective">Perspectiva</button>
+            <button class="btn" data-preset="pedestrian">Peatonal</button>
+            <button class="btn" data-preset="plan">Planta (Top)</button>
+            <button class="btn" data-preset="front">Alzado Frontal</button>
+            <button class="btn" data-preset="side">Alzado Lateral</button>
+            <button class="btn" data-preset="iso">Isométrica</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB ESCENA -->
+      <div id="tab-scene" class="tab-pane">
+        <div class="section">
+          <div class="section-title">Nivelación y orientación</div>
+          <div class="grid-2">
+            <button id="btn-flip-y" class="btn" title="Corrige modelos exportados al revés en coordenadas OpenCV/COLMAP">Voltear 180°</button>
+            <button id="btn-reset-align" class="btn">Restablecer</button>
+          </div>
+          <div class="control-row">
+            <div class="control-head"><span>Cabeceo (Pitch)</span><span id="val-pitch" class="control-val">0°</span></div>
+            <input id="sl-pitch" type="range" min="-45" max="45" step="0.5" value="0" />
+          </div>
+          <div class="control-row">
+            <div class="control-head"><span>Inclinación (Roll)</span><span id="val-roll" class="control-val">0°</span></div>
+            <input id="sl-roll" type="range" min="-45" max="45" step="0.5" value="0" />
+          </div>
+          <div class="control-row">
+            <div class="control-head"><span>Giro (Yaw)</span><span id="val-yaw" class="control-val">0°</span></div>
+            <input id="sl-yaw" type="range" min="-180" max="180" step="1" value="0" />
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Apariencia de Splats</div>
+          <div class="control-row">
+            <div class="control-head"><span>Tamaño de Splat</span><span id="val-splat-scale" class="control-val">1.00×</span></div>
+            <input id="sl-splat-scale" type="range" min="0.25" max="2.5" step="0.05" value="1.0" />
+          </div>
+          <div class="control-row">
+            <div class="control-head"><span>Exposición</span><span id="val-exposure" class="control-val">1.00</span></div>
+            <input id="sl-exposure" type="range" min="0.5" max="1.8" step="0.05" value="1.0" />
+          </div>
+          <div class="grid-2">
+            <button id="btn-grid" class="btn active">Rejilla 1m</button>
+            <button id="btn-load-demo" class="btn">Cargar Demo</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Fondo del estudio</div>
+          <div class="swatch-row">
+            <button class="swatch active" data-bg="#131416">
+              <span class="swatch-dot" style="background:#131416"></span>Obsidiana
+            </button>
+            <button class="swatch" data-bg="#efeae1">
+              <span class="swatch-dot" style="background:#efeae1"></span>Papel
+            </button>
+            <button class="swatch" data-bg="#1c2530">
+              <span class="swatch-dot" style="background:#1c2530"></span>Atardecer
+            </button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Exportar archivo ligero</div>
+          <button id="btn-export-splat" class="btn" style="justify-content:center;">
+            Comprimir y descargar .SPLAT
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB MEDIDAS Y TOUR -->
+      <div id="tab-tools" class="tab-pane">
+        <div class="section">
+          <div class="section-title">
+            <span>Regla láser 3D</span>
+            <span id="scale-readout" class="control-val">1.00 m/u</span>
+          </div>
+          <div class="grid-2">
+            <button id="btn-measure-panel" class="btn">Activar Regla</button>
+            <button id="btn-clear-measures" class="btn btn-danger">Limpiar</button>
+          </div>
+          <div style="font-size:11px;color:var(--text-muted);line-height:1.4;">
+            Haz clic en 2 puntos sobre muros, pisos o columnas para medir distancias reales.
+          </div>
+          <div id="measure-list" class="item-list"></div>
+
+          <div class="control-row" style="margin-top:4px;">
+            <div class="control-head"><span>Calibrar con última medida (m)</span></div>
+            <div style="display:flex;gap:6px;">
+              <input id="input-calib-meters" type="number" step="0.05" min="0.05" placeholder="Ej. 3.20" />
+              <button id="btn-calibrate" class="btn btn-accent">Calibrar</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Recorrido guiado (Vistas)</div>
+          <div style="display:flex;gap:6px;">
+            <input id="input-bm-name" type="text" placeholder="Nombre (ej. Sala, Fachada)" />
+            <button id="btn-add-bm" class="btn">+</button>
+          </div>
+          <div id="bookmark-list" class="item-list"></div>
+          <button id="btn-play-tour-panel" class="btn btn-accent" style="justify-content:center;">
+            ▶ Reproducir recorrido
+          </button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Ayuda rápida -->
+  <div id="hint-box" class="hint-box">
+    <strong>Órbita:</strong> Arrastrar rotar · <kbd>Shift</kbd>+Arrastrar / Clic der. mover · Rueda zoom<br />
+    <strong>Caminata:</strong> <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> mover · <kbd>Q</kbd>/<kbd>E</kbd> altura · Arrastrar mirar
+  </div>
+
+  <!-- Dock inferior -->
+  <nav class="dock" aria-label="Controles de navegación 3D">
+    <button id="btn-mode-orbit" class="btn active">Órbita</button>
+    <button id="btn-mode-fps" class="btn">Caminata WASD</button>
+    <span class="dock-sep"></span>
+    <button class="btn" data-preset="perspective">Perspectiva</button>
+    <button class="btn" data-preset="pedestrian">Peatonal</button>
+    <button class="btn" data-preset="plan">Planta</button>
+    <span class="dock-sep"></span>
+    <button id="btn-measure" class="btn">Medir 3D</button>
+    <button id="btn-tour" class="btn">▶ Tour</button>
+  </nav>
+
+  <!-- Overlay drag & drop -->
+  <div id="drop-overlay" class="drop-overlay">
+    <h2>Suelta tu archivo 3D aquí</h2>
+    <p>Compatible con <strong>.splat</strong> y <strong>.ply</strong> (3D Gaussian Splatting o nube de puntos RGB)</p>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    // =========================================================================
+    // ARCH3D STUDIO — MOTOR NATIVO WEBGL2 3D GAUSSIAN SPLATTING (100% OFFLINE)
+    // =========================================================================
+    const DEFAULT_AUTO_MODEL = "";
+    const SH_C0 = 0.28209479177387814;
+
+    const canvas = document.getElementById("viewport");
+    const svgOverlay = document.getElementById("overlay-svg");
+    const htmlOverlay = document.getElementById("overlay-layer");
+    const gl = canvas.getContext("webgl2", {
+      antialias: false,
+      alpha: false,
+      preserveDrawingBuffer: true,
+      powerPreference: "high-performance",
+    });
+
+    if (!gl) {
+      document.body.innerHTML =
+        "<div style='padding:40px;font-family:sans-serif;color:#fff'><h2>WebGL2 no está disponible en este navegador.</h2><p>Activa aceleración por hardware o abre el archivo en Chrome, Edge, Firefox o Safari moderno.</p></div>";
+      throw new Error("WebGL2 unavailable");
+    }
+
+    // ---------- Utilidades matemáticas (Column-major mat4) ----------
+    const M4 = {
+      identity() {
+        const m = new Float32Array(16);
+        m[0] = m[5] = m[10] = m[15] = 1;
+        return m;
+      },
+      multiply(a, b) {
+        const out = new Float32Array(16);
+        for (let c = 0; c < 4; c++) {
+          const b0 = b[c * 4], b1 = b[c * 4 + 1], b2 = b[c * 4 + 2], b3 = b[c * 4 + 3];
+          out[c * 4 + 0] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+          out[c * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+          out[c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+          out[c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+        }
+        return out;
+      },
+      perspective(fovRad, aspect, near, far) {
+        const f = 1.0 / Math.tan(fovRad * 0.5);
+        const nf = 1.0 / (near - far);
+        const m = new Float32Array(16);
+        m[0] = f / aspect;
+        m[5] = f;
+        m[10] = (far + near) * nf;
+        m[11] = -1;
+        m[14] = 2 * far * near * nf;
+        return m;
+      },
+      lookAt(eye, target, up) {
+        let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+        let zl = Math.hypot(zx, zy, zz) || 1;
+        zx /= zl; zy /= zl; zz /= zl;
+        let xx = up[1] * zz - up[2] * zy;
+        let xy = up[2] * zx - up[0] * zz;
+        let xz = up[0] * zy - up[1] * zx;
+        let xl = Math.hypot(xx, xy, xz);
+        if (xl < 1e-6) { xx = 1; xy = 0; xz = 0; xl = 1; }
+        xx /= xl; xy /= xl; xz /= xl;
+        const yx = zy * xz - zz * xy;
+        const yy = zz * xx - zx * xz;
+        const yz = zx * xy - zy * xx;
+        const m = new Float32Array(16);
+        m[0] = xx; m[4] = xy; m[8] = xz; m[12] = -(xx * eye[0] + xy * eye[1] + xz * eye[2]);
+        m[1] = yx; m[5] = yy; m[9] = yz; m[13] = -(yx * eye[0] + yy * eye[1] + yz * eye[2]);
+        m[2] = zx; m[6] = zy; m[10] = zz; m[14] = -(zx * eye[0] + zy * eye[1] + zz * eye[2]);
+        m[15] = 1;
+        return m;
+      },
+      fromEulerXYZ(rx, ry, rz) {
+        const cx = Math.cos(rx), sx = Math.sin(rx);
+        const cy = Math.cos(ry), sy = Math.sin(ry);
+        const cz = Math.cos(rz), sz = Math.sin(rz);
+        // R = Rz * Ry * Rx
+        const m = M4.identity();
+        m[0] = cy * cz;
+        m[1] = cy * sz;
+        m[2] = -sy;
+        m[4] = sx * sy * cz - cx * sz;
+        m[5] = sx * sy * sz + cx * cz;
+        m[6] = sx * cy;
+        m[8] = cx * sy * cz + sx * sz;
+        m[9] = cx * sy * sz - sx * cz;
+        m[10] = cx * cy;
+        return m;
+      },
+      transformPoint(m, p) {
+        const x = p[0], y = p[1], z = p[2];
+        const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+        return [
+          (m[0] * x + m[4] * y + m[8] * z + m[12]) / (w || 1),
+          (m[1] * x + m[5] * y + m[9] * z + m[13]) / (w || 1),
+          (m[2] * x + m[6] * y + m[10] * z + m[14]) / (w || 1),
+          w,
+        ];
+      },
+    };
+
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        const log = gl.getShaderInfoLog(sh);
+        throw new Error("Shader compile error: " + log);
+      }
+      return sh;
+    }
+
+    function createProgram(vsSrc, fsSrc) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        throw new Error("Program link error: " + gl.getProgramInfoLog(p));
+      }
+      return p;
+    }
+
+    // ---------- Shaders 3D Gaussian Splatting (EWA 2D Projection) ----------
+    const SPLAT_VS = `#version 300 es
+      precision highp float;
+      precision highp int;
+
+      layout(location = 0) in vec2 aQuad;
+      layout(location = 1) in uint aIndex;
+
+      uniform sampler2D uTexPosA;
+      uniform sampler2D uTexCovA;
+      uniform sampler2D uTexCovB;
+      uniform sampler2D uTexColor;
+      uniform int uTexWidth;
+
+      uniform mat4 uModelView;
+      uniform mat4 uProj;
+      uniform vec2 uViewport;
+      uniform vec2 uFocal;
+      uniform float uSplatScale;
+      uniform float uExposure;
+
+      out vec2 vPos;
+      out vec4 vColor;
+
+      void main() {
+        int idx = int(aIndex);
+        ivec2 uv = ivec2(idx % uTexWidth, idx / uTexWidth);
+
+        vec4 posA = texelFetch(uTexPosA, uv, 0);
+        vec4 cam = uModelView * vec4(posA.xyz, 1.0);
+
+        if (cam.z > -0.08) {
+          gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+          return;
+        }
+
+        vec4 clip = uProj * cam;
+        vec3 ndc = clip.xyz / clip.w;
+        if (abs(ndc.x) > 1.35 || abs(ndc.y) > 1.35 || ndc.z < -1.0 || ndc.z > 1.0) {
+          gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+          return;
+        }
+
+        vec4 covA = texelFetch(uTexCovA, uv, 0);
+        vec4 covB = texelFetch(uTexCovB, uv, 0);
+        vec4 col = texelFetch(uTexColor, uv, 0);
+
+        float s2 = uSplatScale * uSplatScale;
+        mat3 Vrk = mat3(
+          covA.x, covA.y, covA.z,
+          covA.y, covA.w, covB.x,
+          covA.z, covB.x, covB.y
+        ) * s2;
+
+        float z = -cam.z;
+        float rz = 1.0 / z;
+        float rz2 = rz * rz;
+        float limx = 1.3 * (uViewport.x * 0.5 / uFocal.x);
+        float limy = 1.3 * (uViewport.y * 0.5 / uFocal.y);
+        float tx = clamp(cam.x * rz, -limx, limx) * z;
+        float ty = clamp(cam.y * rz, -limy, limy) * z;
+
+        // Column-major Jacobian J of screen pixels wrt camera-space xyz
+        mat3 J = mat3(
+          uFocal.x * rz,        0.0,                  0.0,
+          0.0,                  uFocal.y * rz,        0.0,
+          uFocal.x * tx * rz2,  uFocal.y * ty * rz2,  0.0
+        );
+
+        mat3 W = mat3(uModelView);
+        mat3 T = J * W;
+        mat3 cov2d = T * Vrk * transpose(T);
+
+        float a = cov2d[0][0] + 0.3;
+        float b = cov2d[0][1];
+        float d = cov2d[1][1] + 0.3;
+
+        float mid = 0.5 * (a + d);
+        float det = a * d - b * b;
+        float disc = sqrt(max(0.1, mid * mid - det));
+        float lambda1 = mid + disc;
+        float lambda2 = max(0.1, mid - disc);
+
+        vec2 ev = vec2(b, lambda1 - a);
+        float evLen = length(ev);
+        vec2 diagVec = (evLen > 1e-5) ? (ev / evLen) : ((a >= d) ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+
+        vec2 majorAxis = min(sqrt(2.0 * lambda1), 1024.0) * diagVec;
+        vec2 minorAxis = min(sqrt(2.0 * lambda2), 1024.0) * vec2(diagVec.y, -diagVec.x);
+
+        vec2 offsetPx = aQuad.x * majorAxis + aQuad.y * minorAxis;
+        vec2 offsetNdc = (offsetPx / uViewport) * 2.0;
+
+        gl_Position = vec4(ndc.xy + offsetNdc, ndc.z, 1.0);
+        vPos = aQuad;
+        vColor = vec4(clamp(col.rgb * uExposure, 0.0, 1.0), posA.w);
+      }
+    `;
+
+    const SPLAT_FS = `#version 300 es
+      precision highp float;
+      in vec2 vPos;
+      in vec4 vColor;
+      out vec4 fragColor;
+
+      void main() {
+        float A = dot(vPos, vPos);
+        if (A > 4.0) discard;
+        float weight = exp(-A);
+        float alpha = min(0.99, vColor.a * weight);
+        if (alpha < 0.008) discard;
+        fragColor = vec4(vColor.rgb * alpha, alpha);
+      }
+    `;
+
+    // ---------- Shaders para rejilla métrica y líneas 3D ----------
+    const LINE_VS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPos;
+      layout(location = 1) in vec4 aCol;
+      uniform mat4 uMVP;
+      out vec4 vCol;
+      void main() {
+        gl_Position = uMVP * vec4(aPos, 1.0);
+        vCol = aCol;
+      }
+    `;
+
+    const LINE_FS = `#version 300 es
+      precision highp float;
+      in vec4 vCol;
+      out vec4 fragColor;
+      void main() {
+        fragColor = vec4(vCol.rgb * vCol.a, vCol.a);
+      }
+    `;
+
+    const splatProg = createProgram(SPLAT_VS, SPLAT_FS);
+    const lineProg = createProgram(LINE_VS, LINE_FS);
+
+    // Uniforms del programa de splats
+    const uSplat = {
+      texPosA: gl.getUniformLocation(splatProg, "uTexPosA"),
+      texCovA: gl.getUniformLocation(splatProg, "uTexCovA"),
+      texCovB: gl.getUniformLocation(splatProg, "uTexCovB"),
+      texColor: gl.getUniformLocation(splatProg, "uTexColor"),
+      texWidth: gl.getUniformLocation(splatProg, "uTexWidth"),
+      modelView: gl.getUniformLocation(splatProg, "uModelView"),
+      proj: gl.getUniformLocation(splatProg, "uProj"),
+      viewport: gl.getUniformLocation(splatProg, "uViewport"),
+      focal: gl.getUniformLocation(splatProg, "uFocal"),
+      splatScale: gl.getUniformLocation(splatProg, "uSplatScale"),
+      exposure: gl.getUniformLocation(splatProg, "uExposure"),
+    };
+    const uLineMVP = gl.getUniformLocation(lineProg, "uMVP");
+
+    // VAO de splats instanciados
+    const splatVao = gl.createVertexArray();
+    gl.bindVertexArray(splatVao);
+    const quadBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-2, -2, 2, -2, 2, 2, -2, -2, 2, 2, -2, 2]),
+      gl.STATIC_DRAW
+    );
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+    const indexBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, indexBuf);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 0, 0);
+    gl.vertexAttribDivisor(1, 1);
+    gl.bindVertexArray(null);
+
+    // VAO de rejilla métrica 1m (20m x 20m)
+    const gridVao = gl.createVertexArray();
+    const gridBuf = gl.createBuffer();
+    let gridVertexCount = 0;
+    {
+      const verts = [];
+      const half = 12;
+      for (let i = -half; i <= half; i++) {
+        const major = i === 0 ? 0.34 : (i % 5 === 0 ? 0.2 : 0.09);
+        const col = i === 0 ? [0.85, 0.61, 0.28, major] : [0.75, 0.75, 0.78, major];
+        verts.push(i, -0.005, -half, ...col, i, -0.005, half, ...col);
+        verts.push(-half, -0.005, i, ...col, half, -0.005, i, ...col);
+      }
+      gridVertexCount = verts.length / 7;
+      gl.bindVertexArray(gridVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gridBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+      gl.bindVertexArray(null);
+    }
+
+    // Texturas de datos de splats
+    const TEX_WIDTH = 1024;
+    function makeDataTex(internalFmt, fmt, type) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      t._fmt = { internalFmt, fmt, type };
+      return t;
+    }
+
+    const texPosA = makeDataTex(gl.RGBA32F, gl.RGBA, gl.FLOAT);
+    const texCovA = makeDataTex(gl.RGBA32F, gl.RGBA, gl.FLOAT);
+    const texCovB = makeDataTex(gl.RGBA32F, gl.RGBA, gl.FLOAT);
+    const texColor = makeDataTex(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+
+    // ---------- Estado de la escena y cámara ----------
+    const state = {
+      sceneName: "Pabellón Demo",
+      splatCount: 0,
+      positions: new Float32Array(0), // XYZ originales (para ordenamiento y raycasting)
+      opacities: new Float32Array(0),
+      rawScales: new Float32Array(0),
+      rawRots: new Float32Array(0),
+      rawRGBA: new Uint8Array(0),
+      sortedIndices: new Uint32Array(0),
+      depthKeys: new Uint32Array(0),
+      zVals: new Float32Array(0),
+      counts: new Uint32Array(65536),
+      bbox: { min: [-5, 0, -4], max: [5, 3.5, 4], center: [0, 1.4, 0], radius: 6.8 },
+
+      mode: "orbit", // "orbit" | "fps"
+      fovDeg: 54,
+      moveSpeed: 3.2,
+      splatScale: 1.0,
+      exposure: 1.0,
+      showGrid: true,
+      bgHex: "#131416",
+      bgRGB: [19 / 255, 20 / 255, 22 / 255],
+
+      // Alineación de escena
+      flipY: false,
+      pitchDeg: 0,
+      rollDeg: 0,
+      yawDeg: 0,
+
+      // Cámara (órbita / FPS unificados)
+      camPos: [6.8, 3.3, 7.6],
+      target: [0.0, 1.35, 0.2],
+      yaw: -0.72,
+      pitch: -0.22,
+      orbitDist: 10.2,
+
+      // Mediciones 3D y calibración
+      measureActive: false,
+      pendingPoint: null,
+      measurements: [], // { p1:[x,y,z], p2:[x,y,z], rawDist:number }
+      metersPerUnit: 1.0,
+
+      // Bookmarks y Tour
+      bookmarks: [],
+      tourPlaying: false,
+      tourStartTime: 0,
+      anim: null,
+
+      // Control interno de ordenamiento
+      lastSortDir: [99, 99, 99],
+      lastSortPos: [999, 999, 999],
+      forceSort: true,
+    };
+
+    // Sincroniza yaw/pitch/orbitDist a partir de camPos y target
+    function syncAnglesFromPose() {
+      const dx = state.target[0] - state.camPos[0];
+      const dy = state.target[1] - state.camPos[1];
+      const dz = state.target[2] - state.camPos[2];
+      const dist = Math.hypot(dx, dy, dz) || 1;
+      state.orbitDist = dist;
+      state.yaw = Math.atan2(dx, -dz);
+      state.pitch = Math.asin(Math.max(-0.995, Math.min(0.995, dy / dist)));
+    }
+
+    function updateCamFromOrbit() {
+      const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+      const sy = Math.sin(state.yaw), cy = Math.cos(state.yaw);
+      // Forward = (sy * cp, sp, -cy * cp)
+      state.camPos[0] = state.target[0] - sy * cp * state.orbitDist;
+      state.camPos[1] = state.target[1] - sp * state.orbitDist;
+      state.camPos[2] = state.target[2] + cy * cp * state.orbitDist;
+    }
+
+    function updateTargetFromFPS() {
+      const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+      const sy = Math.sin(state.yaw), cy = Math.cos(state.yaw);
+      const lookDist = Math.max(1.5, Math.min(state.orbitDist, 8.0));
+      state.target[0] = state.camPos[0] + sy * cp * lookDist;
+      state.target[1] = state.camPos[1] + sp * lookDist;
+      state.target[2] = state.camPos[2] - cy * cp * lookDist;
+    }
+
+    function getModelMatrix() {
+      const deg = Math.PI / 180;
+      const rx = state.pitchDeg * deg + (state.flipY ? Math.PI : 0);
+      const ry = state.yawDeg * deg;
+      const rz = state.rollDeg * deg;
+      return M4.fromEulerXYZ(rx, ry, rz);
+    }
+
+    // ---------- Carga de splats en texturas GPU ----------
+    function uploadSplats(name, count, pos, scale, rot, rgba) {
+      state.sceneName = name;
+      state.splatCount = count;
+      state.positions = pos;
+      state.rawScales = scale;
+      state.rawRots = rot;
+      state.rawRGBA = rgba;
+      state.opacities = new Float32Array(count);
+
+      const texHeight = Math.max(1, Math.ceil(count / TEX_WIDTH));
+      const totalPixels = TEX_WIDTH * texHeight;
+
+      const bufPosA = new Float32Array(totalPixels * 4);
+      const bufCovA = new Float32Array(totalPixels * 4);
+      const bufCovB = new Float32Array(totalPixels * 4);
+      const bufCol = new Uint8Array(totalPixels * 4);
+
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+
+      for (let i = 0; i < count; i++) {
+        const px = pos[i * 3], py = pos[i * 3 + 1], pz = pos[i * 3 + 2];
+        const a = rgba[i * 4 + 3] / 255;
+        state.opacities[i] = a;
+
+        bufPosA[i * 4 + 0] = px;
+        bufPosA[i * 4 + 1] = py;
+        bufPosA[i * 4 + 2] = pz;
+        bufPosA[i * 4 + 3] = a;
+
+        bufCol[i * 4 + 0] = rgba[i * 4 + 0];
+        bufCol[i * 4 + 1] = rgba[i * 4 + 1];
+        bufCol[i * 4 + 2] = rgba[i * 4 + 2];
+        bufCol[i * 4 + 3] = rgba[i * 4 + 3];
+
+        // Calcular matriz de covarianza 3D simétrica: R * diag(s^2) * R^T
+        const sx = scale[i * 3], sy = scale[i * 3 + 1], sz = scale[i * 3 + 2];
+        let qw = rot[i * 4], qx = rot[i * 4 + 1], qy = rot[i * 4 + 2], qz = rot[i * 4 + 3];
+        const ql = Math.hypot(qw, qx, qy, qz) || 1;
+        qw /= ql; qx /= ql; qy /= ql; qz /= ql;
+
+        const r00 = (1 - 2 * (qy * qy + qz * qz)) * sx;
+        const r01 = (2 * (qx * qy - qw * qz)) * sy;
+        const r02 = (2 * (qx * qz + qw * qy)) * sz;
+        const r10 = (2 * (qx * qy + qw * qz)) * sx;
+        const r11 = (1 - 2 * (qx * qx + qz * qz)) * sy;
+        const r12 = (2 * (qy * qz - qw * qx)) * sz;
+        const r20 = (2 * (qx * qz - qw * qy)) * sx;
+        const r21 = (2 * (qy * qz + qw * qx)) * sy;
+        const r22 = (1 - 2 * (qx * qx + qy * qy)) * sz;
+
+        bufCovA[i * 4 + 0] = r00 * r00 + r01 * r01 + r02 * r02; // c00
+        bufCovA[i * 4 + 1] = r00 * r10 + r01 * r11 + r02 * r12; // c01
+        bufCovA[i * 4 + 2] = r00 * r20 + r01 * r21 + r02 * r22; // c02
+        bufCovA[i * 4 + 3] = r10 * r10 + r11 * r11 + r12 * r12; // c11
+
+        bufCovB[i * 4 + 0] = r10 * r20 + r11 * r21 + r12 * r22; // c12
+        bufCovB[i * 4 + 1] = r20 * r20 + r21 * r21 + r22 * r22; // c22
+
+        if (a > 0.15) {
+          if (px < minX) minX = px; if (px > maxX) maxX = px;
+          if (py < minY) minY = py; if (py > maxY) maxY = py;
+          if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
+        }
+      }
+
+      function upload(tex, data) {
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texImage2D(gl.TEXTURE_2D, 0, tex._fmt.internalFmt, TEX_WIDTH, texHeight, 0, tex._fmt.fmt, tex._fmt.type, data);
+      }
+
+      upload(texPosA, bufPosA);
+      upload(texCovA, bufCovA);
+      upload(texCovB, bufCovB);
+      upload(texColor, bufCol);
+
+      state.sortedIndices = new Uint32Array(count);
+      state.depthKeys = new Uint32Array(count);
+      state.zVals = new Float32Array(count);
+      for (let i = 0; i < count; i++) state.sortedIndices[i] = i;
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, indexBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, state.sortedIndices, gl.DYNAMIC_DRAW);
+
+      if (!isFinite(minX)) { minX = -3; maxX = 3; minY = 0; maxY = 3; minZ = -3; maxZ = 3; }
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5;
+      const cz = (minZ + maxZ) * 0.5;
+      const rad = Math.max(1.0, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.5);
+      state.bbox = { min: [minX, minY, minZ], max: [maxX, maxY, maxZ], center: [cx, cy, cz], radius: rad };
+
+      state.forceSort = true;
+      document.getElementById("stat-scene").innerHTML = `<strong>${escapeHtml(name)}</strong>`;
+      document.getElementById("stat-count").textContent = count.toLocaleString("es-ES");
+    }
+
+    // ---------- Ordenamiento rápido Back-to-Front (16-bit Counting Sort) ----------
+    function sortSplats(mv) {
+      const n = state.splatCount;
+      if (n === 0) return;
+
+      // Dirección Z en espacio del modelo (fila 2 de ModelView = profundidad)
+      const m2 = mv[2], m6 = mv[6], m10 = mv[10], m14 = mv[14];
+
+      // Solo reordenar si cambió significativamente la vista
+      const dDir =
+        Math.abs(m2 - state.lastSortDir[0]) +
+        Math.abs(m6 - state.lastSortDir[1]) +
+        Math.abs(m10 - state.lastSortDir[2]);
+      const dPos = Math.abs(m14 - state.lastSortPos[0]);
+      if (!state.forceSort && dDir < 0.012 && dPos < 0.15) return;
+
+      state.lastSortDir = [m2, m6, m10];
+      state.lastSortPos = [m14, 0, 0];
+      state.forceSort = false;
+
+      const pos = state.positions;
+      const keys = state.depthKeys;
+      const counts = state.counts;
+      counts.fill(0);
+
+      let minZ = Infinity, maxZ = -Infinity;
+      const zVals = state.zVals;
+      for (let i = 0; i < n; i++) {
+        const z = m2 * pos[i * 3] + m6 * pos[i * 3 + 1] + m10 * pos[i * 3 + 2] + m14;
+        zVals[i] = z;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      }
+
+      const range = maxZ - minZ;
+      const invRange = range > 1e-6 ? 65534 / range : 0;
+
+      // En OpenGL view space, z más negativo = más lejano -> dibujarlo PRIMERO!
+      for (let i = 0; i < n; i++) {
+        const b = Math.min(65535, Math.max(0, ((zVals[i] - minZ) * invRange) | 0));
+        keys[i] = b;
+        counts[b]++;
+      }
+
+      let sum = 0;
+      for (let b = 0; b < 65536; b++) {
+        const c = counts[b];
+        counts[b] = sum;
+        sum += c;
+      }
+
+      const out = state.sortedIndices;
+      for (let i = 0; i < n; i++) {
+        const b = keys[i];
+        out[counts[b]++] = i;
+      }
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, indexBuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, out);
+    }
+
+    // ---------- Parsers nativos de .SPLAT y .PLY (3DGS & RGB point clouds) ----------
+    function parseSplatBuffer(buffer) {
+      const count = Math.floor(buffer.byteLength / 32);
+      if (count <= 0) throw new Error("Archivo .splat vacío o corrupto.");
+      const f32 = new Float32Array(buffer, 0, count * 8);
+      const u8 = new Uint8Array(buffer, 0, count * 32);
+
+      const pos = new Float32Array(count * 3);
+      const scale = new Float32Array(count * 3);
+      const rot = new Float32Array(count * 4);
+      const rgba = new Uint8Array(count * 4);
+
+      for (let i = 0; i < count; i++) {
+        pos[i * 3 + 0] = f32[i * 8 + 0];
+        pos[i * 3 + 1] = f32[i * 8 + 1];
+        pos[i * 3 + 2] = f32[i * 8 + 2];
+        scale[i * 3 + 0] = f32[i * 8 + 3];
+        scale[i * 3 + 1] = f32[i * 8 + 4];
+        scale[i * 3 + 2] = f32[i * 8 + 5];
+
+        rgba[i * 4 + 0] = u8[i * 32 + 24];
+        rgba[i * 4 + 1] = u8[i * 32 + 25];
+        rgba[i * 4 + 2] = u8[i * 32 + 26];
+        rgba[i * 4 + 3] = u8[i * 32 + 27];
+
+        rot[i * 4 + 0] = (u8[i * 32 + 28] - 128) / 128;
+        rot[i * 4 + 1] = (u8[i * 32 + 29] - 128) / 128;
+        rot[i * 4 + 2] = (u8[i * 32 + 30] - 128) / 128;
+        rot[i * 4 + 3] = (u8[i * 32 + 31] - 128) / 128;
+      }
+      return { count, pos, scale, rot, rgba };
+    }
+
+    function parsePlyBuffer(buffer) {
+      const bytes = new Uint8Array(buffer);
+      const decoder = new TextDecoder("ascii");
+      let headerEnd = -1;
+      const limit = Math.min(bytes.length, 65536);
+      const marker = "end_header\n";
+      const headStr = decoder.decode(bytes.subarray(0, limit));
+      const idxLF = headStr.indexOf(marker);
+      const idxCRLF = headStr.indexOf("end_header\r\n");
+      if (idxLF >= 0) headerEnd = idxLF + marker.length;
+      else if (idxCRLF >= 0) headerEnd = idxCRLF + 12;
+      else throw new Error("Encabezado PLY inválido.");
+
+      const header = headStr.slice(0, headerEnd);
+      const lines = header.split(/\r?\n/);
+      let fmt = "";
+      let count = 0;
+      let inVertex = false;
+      const props = [];
+      const typeSizes = {
+        char: 1, int8: 1, uchar: 1, uint8: 1,
+        short: 2, int16: 2, ushort: 2, uint16: 2,
+        int: 4, int32: 4, uint: 4, uint32: 4,
+        float: 4, float32: 4, double: 8, float64: 8,
+      };
+
+      for (const line of lines) {
+        const t = line.trim().split(/\s+/);
+        if (t[0] === "format") fmt = t[1];
+        else if (t[0] === "element") {
+          if (t[1] === "vertex") { count = parseInt(t[2], 10); inVertex = true; }
+          else inVertex = false;
+        } else if (t[0] === "property" && inVertex) {
+          if (t[1] === "list") throw new Error("PLY con listas en vertex no soportado.");
+          const size = typeSizes[t[1]];
+          if (!size) throw new Error("Tipo PLY desconocido: " + t[1]);
+          props.push({ type: t[1], name: t[2], size });
+        }
+      }
+
+      if (fmt !== "binary_little_endian") {
+        throw new Error("Usa archivos PLY en formato binary_little_endian (estándar de gsplat/COLMAP).");
+      }
+
+      let stride = 0;
+      const offsets = {};
+      for (const p of props) {
+        offsets[p.name] = { offset: stride, type: p.type };
+        stride += p.size;
+      }
+
+      const dv = new DataView(buffer, headerEnd);
+      const readVal = (base, info) => {
+        if (!info) return 0;
+        const off = base + info.offset;
+        switch (info.type) {
+          case "float": case "float32": return dv.getFloat32(off, true);
+          case "double": case "float64": return dv.getFloat64(off, true);
+          case "uchar": case "uint8": return dv.getUint8(off);
+          case "int": case "int32": return dv.getInt32(off, true);
+          default: return dv.getFloat32(off, true);
+        }
+      };
+
+      const hasSH = !!(offsets.f_dc_0 && offsets.f_dc_1 && offsets.f_dc_2);
+      const hasRGB = !!(offsets.red && offsets.green && offsets.blue);
+      const hasScale = !!(offsets.scale_0 && offsets.scale_1 && offsets.scale_2);
+      const hasRot = !!(offsets.rot_0 && offsets.rot_1 && offsets.rot_2 && offsets.rot_3);
+      const hasOp = !!offsets.opacity;
+
+      const pos = new Float32Array(count * 3);
+      const scale = new Float32Array(count * 3);
+      const rot = new Float32Array(count * 4);
+      const rgba = new Uint8Array(count * 4);
+
+      for (let i = 0; i < count; i++) {
+        const base = i * stride;
+        pos[i * 3 + 0] = readVal(base, offsets.x);
+        pos[i * 3 + 1] = readVal(base, offsets.y);
+        pos[i * 3 + 2] = readVal(base, offsets.z);
+
+        if (hasScale) {
+          scale[i * 3 + 0] = Math.exp(Math.max(-12, Math.min(5, readVal(base, offsets.scale_0))));
+          scale[i * 3 + 1] = Math.exp(Math.max(-12, Math.min(5, readVal(base, offsets.scale_1))));
+          scale[i * 3 + 2] = Math.exp(Math.max(-12, Math.min(5, readVal(base, offsets.scale_2))));
+        } else {
+          scale[i * 3 + 0] = scale[i * 3 + 1] = scale[i * 3 + 2] = 0.035;
+        }
+
+        if (hasRot) {
+          rot[i * 4 + 0] = readVal(base, offsets.rot_0);
+          rot[i * 4 + 1] = readVal(base, offsets.rot_1);
+          rot[i * 4 + 2] = readVal(base, offsets.rot_2);
+          rot[i * 4 + 3] = readVal(base, offsets.rot_3);
+        } else {
+          rot[i * 4 + 0] = 1;
+        }
+
+        if (hasSH) {
+          rgba[i * 4 + 0] = Math.max(0, Math.min(255, Math.round((0.5 + SH_C0 * readVal(base, offsets.f_dc_0)) * 255)));
+          rgba[i * 4 + 1] = Math.max(0, Math.min(255, Math.round((0.5 + SH_C0 * readVal(base, offsets.f_dc_1)) * 255)));
+          rgba[i * 4 + 2] = Math.max(0, Math.min(255, Math.round((0.5 + SH_C0 * readVal(base, offsets.f_dc_2)) * 255)));
+        } else if (hasRGB) {
+          const r = readVal(base, offsets.red);
+          const g = readVal(base, offsets.green);
+          const b = readVal(base, offsets.blue);
+          const mul = (r <= 1 && g <= 1 && b <= 1) ? 255 : 1;
+          rgba[i * 4 + 0] = Math.max(0, Math.min(255, Math.round(r * mul)));
+          rgba[i * 4 + 1] = Math.max(0, Math.min(255, Math.round(g * mul)));
+          rgba[i * 4 + 2] = Math.max(0, Math.min(255, Math.round(b * mul)));
+        } else {
+          rgba[i * 4 + 0] = 210; rgba[i * 4 + 1] = 205; rgba[i * 4 + 2] = 195;
+        }
+
+        if (hasOp) {
+          const opLogit = readVal(base, offsets.opacity);
+          const a = 1 / (1 + Math.exp(-Math.max(-25, Math.min(25, opLogit))));
+          rgba[i * 4 + 3] = Math.max(0, Math.min(255, Math.round(a * 255)));
+        } else {
+          rgba[i * 4 + 3] = 240;
+        }
+      }
+      return { count, pos, scale, rot, rgba };
+    }
+
+    // ---------- Generador integrado del Pabellón Arquitectónico Demo ----------
+    function buildDemoPavilion() {
+      let seed = 1337;
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+
+      const chunks = [];
+      let total = 0;
+
+      function addBox(cx, cy, cz, sx, sy, sz, rgb, count, szSplat, op, jitter = 0.03, stripeAxis = -1, stripeFreq = 1) {
+        const pos = new Float32Array(count * 3);
+        const sc = new Float32Array(count * 3);
+        const rot = new Float32Array(count * 4);
+        const col = new Uint8Array(count * 4);
+
+        const a0 = sy * sz, a1 = sx * sz, a2 = sx * sy;
+        const sumA = (a0 + a1 + a2) * 2;
+        const p0 = a0 / sumA, p1 = p0 + a0 / sumA, p2 = p1 + a1 / sumA, p3 = p2 + a1 / sumA, p4 = p3 + a2 / sumA;
+        const shade = [0.92, 0.76, 1.07, 0.62, 0.98, 0.79];
+        const flat = szSplat * 0.24;
+
+        for (let i = 0; i < count; i++) {
+          const r = rand(), u = rand() - 0.5, v = rand() - 0.5;
+          let f = 5, x, y, z;
+          if (r < p0) { f = 0; x = cx + sx * 0.5; y = cy + u * sy; z = cz + v * sz; }
+          else if (r < p1) { f = 1; x = cx - sx * 0.5; y = cy + u * sy; z = cz + v * sz; }
+          else if (r < p2) { f = 2; x = cx + u * sx; y = cy + sy * 0.5; z = cz + v * sz; }
+          else if (r < p3) { f = 3; x = cx + u * sx; y = cy - sy * 0.5; z = cz + v * sz; }
+          else if (r < p4) { f = 4; x = cx + u * sx; y = cy + v * sy; z = cz + sz * 0.5; }
+          else { f = 5; x = cx + u * sx; y = cy + v * sy; z = cz - sz * 0.5; }
+
+          pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+          sc[i * 3] = (f < 2) ? flat : szSplat;
+          sc[i * 3 + 1] = (f === 2 || f === 3) ? flat : szSplat;
+          sc[i * 3 + 2] = (f >= 4) ? flat : szSplat;
+          rot[i * 4] = 1;
+
+          let s = shade[f];
+          if (stripeAxis >= 0) {
+            const coord = stripeAxis === 0 ? x : (stripeAxis === 1 ? y : z);
+            if (Math.abs(Math.sin(coord * Math.PI * stripeFreq)) < 0.065) s *= 0.85;
+          }
+          const j = (rand() - 0.5) * 2 * jitter;
+          col[i * 4 + 0] = Math.max(0, Math.min(255, Math.round((rgb[0] * s + j) * 255)));
+          col[i * 4 + 1] = Math.max(0, Math.min(255, Math.round((rgb[1] * s + j) * 255)));
+          col[i * 4 + 2] = Math.max(0, Math.min(255, Math.round((rgb[2] * s + j) * 255)));
+          col[i * 4 + 3] = Math.round(op * 255);
+        }
+        chunks.push({ count, pos, sc, rot, col });
+        total += count;
+      }
+
+      function addFoliage(fx, fy, fz, rad, count) {
+        const pos = new Float32Array(count * 3);
+        const sc = new Float32Array(count * 3);
+        const rot = new Float32Array(count * 4);
+        const col = new Uint8Array(count * 4);
+        for (let i = 0; i < count; i++) {
+          const theta = rand() * Math.PI * 2;
+          const phi = Math.acos(2 * rand() - 1);
+          const rr = Math.pow(rand(), 0.45) * rad;
+          const dx = Math.sin(phi) * Math.cos(theta) * rr;
+          const dy = Math.cos(phi) * rr * 1.12;
+          const dz = Math.sin(phi) * Math.sin(theta) * rr;
+          pos[i * 3] = fx + dx; pos[i * 3 + 1] = fy + dy; pos[i * 3 + 2] = fz + dz;
+          const sz = 0.042 + rand() * 0.036;
+          sc[i * 3] = sz; sc[i * 3 + 1] = sz; sc[i * 3 + 2] = sz;
+          rot[i * 4] = 1;
+          const h = Math.max(0, Math.min(1, (dy + rad) / (2 * rad)));
+          const sh = 0.58 + 0.52 * h;
+          col[i * 4 + 0] = Math.min(255, Math.round((0.23 * sh + (rand() - 0.5) * 0.05) * 255));
+          col[i * 4 + 1] = Math.min(255, Math.round((0.41 * sh + (rand() - 0.5) * 0.06) * 255));
+          col[i * 4 + 2] = Math.min(255, Math.round((0.22 * sh + (rand() - 0.5) * 0.04) * 255));
+          col[i * 4 + 3] = 228;
+        }
+        chunks.push({ count, pos, sc, rot, col });
+        total += count;
+      }
+
+      // Plataforma travertino 10.0m x 7.0m
+      addBox(0, -0.14, 0, 10.0, 0.28, 7.0, [0.84, 0.79, 0.70], 7800, 0.072, 0.98, 0.025, 0, 1.0);
+      // Peldaños de acceso
+      for (let i = 0; i < 3; i++) {
+        addBox(-1.8, -0.22 + i * 0.09, 3.68 + (2 - i) * 0.36, 3.8, 0.10, 0.36, [0.79, 0.75, 0.68], 420, 0.048, 0.98, 0.02);
+      }
+      // Espejo de agua (4.2m x 2.6m) + marco de basalto
+      addBox(2.3, 0.02, 1.6, 4.2, 0.04, 2.6, [0.13, 0.49, 0.58], 2900, 0.068, 0.91, 0.035);
+      addBox(2.3, 0.05, 0.25, 4.4, 0.10, 0.14, [0.22, 0.23, 0.25], 340, 0.042, 0.98, 0.015);
+      addBox(2.3, 0.05, 2.95, 4.4, 0.10, 0.14, [0.22, 0.23, 0.25], 340, 0.042, 0.98, 0.015);
+      addBox(0.15, 0.05, 1.60, 0.14, 0.10, 2.80, [0.22, 0.23, 0.25], 280, 0.042, 0.98, 0.015);
+      addBox(4.45, 0.05, 1.60, 0.14, 0.10, 2.80, [0.22, 0.23, 0.25], 280, 0.042, 0.98, 0.015);
+
+      // Muro de concreto aparente (altura 3.20 m)
+      addBox(-0.4, 1.60, -2.6, 8.4, 3.20, 0.34, [0.64, 0.64, 0.62], 6800, 0.065, 0.98, 0.028, 1, 1.25);
+      // Muro lateral de cedro acanalado
+      addBox(-4.4, 1.60, -0.4, 0.30, 3.20, 4.7, [0.64, 0.41, 0.24], 3800, 0.058, 0.98, 0.03, 2, 4.0);
+      // Muro interior de ónix / travertino cálido
+      addBox(-0.9, 1.55, 0.3, 2.7, 3.10, 0.18, [0.78, 0.63, 0.43], 2400, 0.054, 0.98, 0.038);
+      // Losa de cubierta en voladizo (y=3.20m)
+      addBox(-0.3, 3.34, -0.35, 9.4, 0.28, 5.6, [0.90, 0.89, 0.86], 7200, 0.072, 0.98, 0.018);
+
+      // Pérgola de vigas de cedro
+      for (let i = 0; i < 9; i++) {
+        addBox(0.6 + i * 0.45, 3.24, 1.5, 0.10, 0.16, 2.8, [0.60, 0.38, 0.21], 200, 0.04, 0.97, 0.02);
+      }
+      // Columnas metálicas (3.20m)
+      for (const [cx, cz] of [[-4.1, 2.2], [-0.8, 2.2], [2.4, 2.2], [4.1, -2.1], [4.1, 0.3]]) {
+        addBox(cx, 1.60, cz, 0.16, 3.20, 0.16, [0.18, 0.20, 0.23], 320, 0.034, 0.98, 0.015);
+      }
+      // Cancel de vidrio templado + parteluces
+      addBox(2.2, 1.60, -0.6, 3.4, 3.10, 0.04, [0.60, 0.78, 0.86], 1500, 0.058, 0.22, 0.02);
+      for (const mx of [0.52, 1.65, 2.75, 3.88]) {
+        addBox(mx, 1.60, -0.6, 0.06, 3.16, 0.08, [0.14, 0.15, 0.17], 130, 0.026, 0.98, 0.01);
+      }
+      // Iluminación indirecta cálida bajo la losa
+      addBox(-0.4, 3.14, -2.35, 7.6, 0.06, 0.08, [1.0, 0.85, 0.55], 450, 0.048, 0.94, 0.015);
+      // Banca arquitectónica flotante
+      addBox(-2.6, 0.46, -1.6, 2.4, 0.12, 0.65, [0.58, 0.36, 0.20], 620, 0.04, 0.98, 0.022);
+      addBox(-3.5, 0.22, -1.6, 0.12, 0.44, 0.58, [0.20, 0.20, 0.22], 140, 0.032, 0.98, 0.01);
+      addBox(-1.7, 0.22, -1.6, 0.12, 0.44, 0.58, [0.20, 0.20, 0.22], 140, 0.032, 0.98, 0.01);
+      // Jardinera + olivos arquitectónicos
+      addBox(-4.1, 0.25, 2.85, 1.2, 0.50, 1.0, [0.43, 0.42, 0.40], 420, 0.044, 0.98, 0.02);
+      addBox(-4.1, 0.72, 2.85, 0.12, 0.65, 0.12, [0.36, 0.26, 0.18], 160, 0.03, 0.98, 0.02);
+      addFoliage(-4.1, 1.32, 2.85, 0.65, 950);
+      addFoliage(4.45, 1.20, -2.4, 0.75, 1050);
+      addFoliage(4.55, 0.70, -1.3, 0.44, 520);
+
+      const pos = new Float32Array(total * 3);
+      const scale = new Float32Array(total * 3);
+      const rot = new Float32Array(total * 4);
+      const rgba = new Uint8Array(total * 4);
+      let off = 0;
+      for (const c of chunks) {
+        pos.set(c.pos, off * 3);
+        scale.set(c.sc, off * 3);
+        rot.set(c.rot, off * 4);
+        rgba.set(c.col, off * 4);
+        off += c.count;
+      }
+      return { count: total, pos, scale, rot, rgba };
+    }
+
+    // ---------- Raycasting sobre la nube de Splats para Regla Métrica 3D ----------
+    function pickSplatPoint(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
+
+      const aspect = canvas.width / canvas.height;
+      const fovRad = (state.fovDeg * Math.PI) / 180;
+      const tanHalf = Math.tan(fovRad * 0.5);
+
+      // Rayo en espacio de cámara -> espacio mundo
+      const rxCam = nx * aspect * tanHalf;
+      const ryCam = ny * tanHalf;
+      const rzCam = -1.0;
+
+      const view = M4.lookAt(state.camPos, state.target, [0, 1, 0]);
+      // Inversa de rotación de View es su transpuesta
+      let dx = view[0] * rxCam + view[1] * ryCam + view[2] * rzCam;
+      let dy = view[4] * rxCam + view[5] * ryCam + view[6] * rzCam;
+      let dz = view[8] * rxCam + view[9] * ryCam + view[10] * rzCam;
+      const dl = Math.hypot(dx, dy, dz) || 1;
+      dx /= dl; dy /= dl; dz /= dl;
+
+      const ox = state.camPos[0], oy = state.camPos[1], oz = state.camPos[2];
+      const modelMat = getModelMatrix();
+      const n = state.splatCount;
+      const pos = state.positions;
+      const ops = state.opacities;
+
+      // Submuestreo adaptativo si hay >250k splats para respuesta instantánea
+      const step = Math.max(1, Math.floor(n / 180000));
+      let bestT = Infinity;
+      let bestPt = null;
+      const coneTan = Math.max(0.015, tanHalf * 0.032);
+
+      for (let i = 0; i < n; i += step) {
+        if (ops[i] < 0.35) continue;
+        const p = M4.transformPoint(modelMat, [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]);
+        const vx = p[0] - ox, vy = p[1] - oy, vz = p[2] - oz;
+        const t = vx * dx + vy * dy + vz * dz;
+        if (t <= 0.15 || t >= bestT) continue;
+        const px = vx - t * dx, py = vy - t * dy, pz = vz - t * dz;
+        const perpSq = px * px + py * py + pz * pz;
+        const maxR = t * coneTan;
+        if (perpSq <= maxR * maxR) {
+          bestT = t;
+          bestPt = [p[0], p[1], p[2]];
+        }
+      }
+      return bestPt;
+    }
+
+    // ---------- Presets arquitectónicos y animaciones suaves ----------
+    function animateCameraTo(newPos, newTarget, durationMs = 680) {
+      state.anim = {
+        start: performance.now(),
+        dur: durationMs,
+        p0: [...state.camPos],
+        t0: [...state.target],
+        p1: [...newPos],
+        t1: [...newTarget],
+      };
+    }
+
+    function applyCameraPreset(preset) {
+      stopTour();
+      const { center: c, radius: r, min } = state.bbox;
+      const floorY = min[1];
+      if (preset === "perspective") {
+        animateCameraTo([c[0] + r * 1.08, c[1] + r * 0.35, c[2] + r * 1.15], [c[0], c[1], c[2]]);
+      } else if (preset === "pedestrian") {
+        animateCameraTo([c[0] - r * 0.35, floorY + 1.65, c[2] + r * 0.85], [c[0], floorY + 1.55, c[2] - r * 0.25]);
+      } else if (preset === "plan") {
+        animateCameraTo([c[0], c[1] + r * 2.1, c[2] + 0.08], [c[0], c[1], c[2]]);
+      } else if (preset === "front") {
+        animateCameraTo([c[0], c[1] + 0.15, c[2] + r * 1.65], [c[0], c[1], c[2]]);
+      } else if (preset === "side") {
+        animateCameraTo([c[0] + r * 1.65, c[1] + 0.15, c[2]], [c[0], c[1], c[2]]);
+      } else if (preset === "iso") {
+        animateCameraTo([c[0] + r * 1.25, c[1] + r * 1.15, c[2] + r * 1.25], [c[0], c[1], c[2]]);
+      }
+    }
+
+    function setDefaultDemoBookmarks() {
+      state.bookmarks = [
+        { name: "Fachada Exterior", pos: [6.8, 3.2, 7.6], target: [0.0, 1.4, 0.2] },
+        { name: "Espejo de Agua", pos: [5.4, 1.65, 4.1], target: [1.5, 1.3, 0.6] },
+        { name: "Interior Pabellón", pos: [-1.4, 1.65, 2.9], target: [-0.8, 1.5, -1.8] },
+        { name: "Planta Maestra", pos: [0.0, 13.8, 0.1], target: [0.0, 0.8, 0.0] },
+      ];
+      renderBookmarkList();
+    }
+
+    // ---------- Interfaz, eventos y controles ----------
+    const keys = new Set();
+    let dragMode = null; // "orbit" | "pan" | "fps"
+    let lastX = 0, lastY = 0, downX = 0, downY = 0;
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function setNavMode(mode) {
+      state.mode = mode;
+      document.getElementById("btn-mode-orbit").classList.toggle("active", mode === "orbit");
+      document.getElementById("btn-mode-fps").classList.toggle("active", mode === "fps");
+      if (mode === "fps") {
+        syncAnglesFromPose();
+        showToast("Modo Caminata activo: usa WASD + Q/E y arrastra para mirar");
+      } else {
+        syncAnglesFromPose();
+      }
+    }
+
+    function setMeasureMode(active) {
+      state.measureActive = active;
+      state.pendingPoint = null;
+      canvas.classList.toggle("measuring", active);
+      document.getElementById("btn-measure").classList.toggle("active", active);
+      document.getElementById("btn-measure-panel").classList.toggle("active", active);
+      document.getElementById("btn-measure-panel").textContent = active ? "Regla Activa ✓" : "Activar Regla";
+      if (active) showToast("Haz clic en el primer punto del espacio para medir");
+    }
+
+    function renderMeasureList() {
+      const box = document.getElementById("measure-list");
+      document.getElementById("scale-readout").textContent = `${state.metersPerUnit.toFixed(2)} m/u`;
+      if (state.measurements.length === 0) {
+        box.innerHTML = `<div style="font-size:11px;color:var(--text-muted);padding:4px 0;">Sin mediciones aún.</div>`;
+        return;
+      }
+      box.innerHTML = state.measurements
+        .map((m, idx) => {
+          const distM = (m.rawDist * state.metersPerUnit).toFixed(2);
+          return `<div class="list-item">
+            <span><strong>M${idx + 1}:</strong> <span style="font-family:var(--font-mono);color:var(--accent)">${distM} m</span></span>
+            <button class="del-btn" data-del-m="${idx}" title="Eliminar">×</button>
+          </div>`;
+        })
+        .join("");
+      box.querySelectorAll("[data-del-m]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.measurements.splice(parseInt(btn.dataset.delM, 10), 1);
+          renderMeasureList();
+        });
+      });
+    }
+
+    function renderBookmarkList() {
+      const box = document.getElementById("bookmark-list");
+      if (state.bookmarks.length === 0) {
+        box.innerHTML = `<div style="font-size:11px;color:var(--text-muted);padding:4px 0;">Guarda vistas para crear un tour.</div>`;
+        return;
+      }
+      box.innerHTML = state.bookmarks
+        .map((bm, i) => `<div class="list-item">
+          <button class="link-btn" data-go-bm="${i}">${i + 1}. ${escapeHtml(bm.name)}</button>
+          <button class="del-btn" data-del-bm="${i}" title="Eliminar">×</button>
+        </div>`)
+        .join("");
+      box.querySelectorAll("[data-go-bm]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const bm = state.bookmarks[parseInt(btn.dataset.goBm, 10)];
+          stopTour();
+          animateCameraTo(bm.pos, bm.target, 750);
+        });
+      });
+      box.querySelectorAll("[data-del-bm]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.bookmarks.splice(parseInt(btn.dataset.delBm, 10), 1);
+          renderBookmarkList();
+        });
+      });
+    }
+
+    function stopTour() {
+      state.tourPlaying = false;
+      document.getElementById("btn-tour").classList.remove("active");
+      document.getElementById("btn-tour").textContent = "▶ Tour";
+      document.getElementById("btn-play-tour-panel").textContent = "▶ Reproducir recorrido";
+    }
+
+    function toggleTour() {
+      if (state.tourPlaying) {
+        stopTour();
+        return;
+      }
+      if (state.bookmarks.length < 2) {
+        showToast("Guarda al menos 2 vistas para iniciar un recorrido guiado");
+        return;
+      }
+      state.anim = null;
+      state.tourPlaying = true;
+      state.tourStartTime = performance.now();
+      document.getElementById("btn-tour").classList.add("active");
+      document.getElementById("btn-tour").textContent = "■ Detener";
+      document.getElementById("btn-play-tour-panel").textContent = "■ Detener recorrido";
+    }
+
+    // Carga de archivo local o URL
+    async function loadFileBuffer(name, buffer) {
+      const lower = name.toLowerCase();
+      showToast(`Procesando ${name}...`);
+      const parsed = lower.endsWith(".splat") ? parseSplatBuffer(buffer) : parsePlyBuffer(buffer);
+      uploadSplats(name, parsed.count, parsed.pos, parsed.scale, parsed.rot, parsed.rgba);
+      state.measurements = [];
+      state.pendingPoint = null;
+      state.metersPerUnit = 1.0;
+      renderMeasureList();
+      // Reset alineación y encuadrar automáticamente
+      state.flipY = false;
+      state.pitchDeg = state.rollDeg = state.yawDeg = 0;
+      updateAlignSliders();
+      applyCameraPreset("perspective");
+      showToast(`Cargado: ${name} (${parsed.count.toLocaleString("es-ES")} splats)`);
+    }
+
+    async function loadFromUrl(url) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        const name = decodeURIComponent(url.split("/").pop().split("?")[0] || "modelo_3d.splat");
+        await loadFileBuffer(name, buf);
+      } catch (err) {
+        console.error(err);
+        showToast("No se pudo cargar URL del modelo; mostrando Pabellón Demo.");
+        loadDemoScene();
+      }
+    }
+
+    function loadDemoScene() {
+      const demo = buildDemoPavilion();
+      uploadSplats("Pabellón Modernista Demo", demo.count, demo.pos, demo.scale, demo.rot, demo.rgba);
+      state.flipY = false;
+      state.pitchDeg = state.rollDeg = state.yawDeg = 0;
+      state.metersPerUnit = 1.0;
+      state.measurements = [];
+      state.pendingPoint = null;
+      updateAlignSliders();
+      setDefaultDemoBookmarks();
+      renderMeasureList();
+      state.camPos = [6.8, 3.2, 7.6];
+      state.target = [0.0, 1.4, 0.2];
+      syncAnglesFromPose();
+      state.forceSort = true;
+    }
+
+    function updateAlignSliders() {
+      document.getElementById("btn-flip-y").classList.toggle("active", state.flipY);
+      document.getElementById("sl-pitch").value = state.pitchDeg;
+      document.getElementById("val-pitch").textContent = `${state.pitchDeg}°`;
+      document.getElementById("sl-roll").value = state.rollDeg;
+      document.getElementById("val-roll").textContent = `${state.rollDeg}°`;
+      document.getElementById("sl-yaw").value = state.yawDeg;
+      document.getElementById("val-yaw").textContent = `${state.yawDeg}°`;
+    }
+
+    // Exportar modelo actual en memoria como .splat compacto (32 bytes/splat)
+    function exportCurrentAsSplat() {
+      const n = state.splatCount;
+      if (!n) return;
+      const buf = new ArrayBuffer(n * 32);
+      const f32 = new Float32Array(buf);
+      const u8 = new Uint8Array(buf);
+      const m = getModelMatrix();
+
+      for (let i = 0; i < n; i++) {
+        const p = M4.transformPoint(m, [state.positions[i * 3], state.positions[i * 3 + 1], state.positions[i * 3 + 2]]);
+        f32[i * 8 + 0] = p[0]; f32[i * 8 + 1] = p[1]; f32[i * 8 + 2] = p[2];
+        f32[i * 8 + 3] = state.rawScales[i * 3 + 0];
+        f32[i * 8 + 4] = state.rawScales[i * 3 + 1];
+        f32[i * 8 + 5] = state.rawScales[i * 3 + 2];
+        u8[i * 32 + 24] = state.rawRGBA[i * 4 + 0];
+        u8[i * 32 + 25] = state.rawRGBA[i * 4 + 1];
+        u8[i * 32 + 26] = state.rawRGBA[i * 4 + 2];
+        u8[i * 32 + 27] = state.rawRGBA[i * 4 + 3];
+        let qw = state.rawRots[i * 4], qx = state.rawRots[i * 4 + 1], qy = state.rawRots[i * 4 + 2], qz = state.rawRots[i * 4 + 3];
+        const ql = Math.hypot(qw, qx, qy, qz) || 1;
+        u8[i * 32 + 28] = Math.max(0, Math.min(255, Math.round((qw / ql) * 128 + 128)));
+        u8[i * 32 + 29] = Math.max(0, Math.min(255, Math.round((qx / ql) * 128 + 128)));
+        u8[i * 32 + 30] = Math.max(0, Math.min(255, Math.round((qy / ql) * 128 + 128)));
+        u8[i * 32 + 31] = Math.max(0, Math.min(255, Math.round((qz / ql) * 128 + 128)));
+      }
+      const blob = new Blob([buf], { type: "application/octet-stream" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      const base = state.sceneName.replace(/\.[^.]+$/, "").replace(/\s+/g, "_").toLowerCase();
+      a.download = `${base || "espacio_3d"}.splat`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      showToast(`Exportado ${a.download} (${(buf.byteLength / 1048576).toFixed(2)} MB)`);
+    }
+
+    // ---------- Listeners de ratón / teclado / archivos ----------
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      downX = lastX = e.clientX;
+      downY = lastY = e.clientY;
+      stopTour();
+      state.anim = null;
+
+      if (state.mode === "fps") {
+        dragMode = "fps";
+      } else if (e.button === 2 || e.shiftKey || e.button === 1) {
+        dragMode = "pan";
+      } else {
+        dragMode = "orbit";
+      }
+      canvas.classList.add("grabbing");
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (!dragMode) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+
+      if (dragMode === "orbit") {
+        state.yaw -= dx * 0.0055;
+        state.pitch = Math.max(-1.52, Math.min(1.52, state.pitch - dy * 0.0055));
+        updateCamFromOrbit();
+      } else if (dragMode === "fps") {
+        state.yaw -= dx * 0.0042;
+        state.pitch = Math.max(-1.45, Math.min(1.45, state.pitch - dy * 0.0042));
+        updateTargetFromFPS();
+      } else if (dragMode === "pan") {
+        const panScale = state.orbitDist * 0.0014;
+        const rx = Math.cos(state.yaw), rz = Math.sin(state.yaw);
+        const ux = -Math.sin(state.yaw) * Math.sin(state.pitch);
+        const uy = Math.cos(state.pitch);
+        const uz = Math.cos(state.yaw) * Math.sin(state.pitch);
+        state.target[0] += (-dx * rx + dy * ux) * panScale;
+        state.target[1] += (dy * uy) * panScale;
+        state.target[2] += (-dx * rz + dy * uz) * panScale;
+        updateCamFromOrbit();
+      }
+    });
+
+    canvas.addEventListener("pointerup", (e) => {
+      const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+      dragMode = null;
+      canvas.classList.remove("grabbing");
+
+      if (state.measureActive && moved < 5 && e.button === 0) {
+        const hit = pickSplatPoint(e.clientX, e.clientY);
+        if (!hit) {
+          showToast("Haz clic directamente sobre una pared, piso o volumen 3D");
+          return;
+        }
+        if (!state.pendingPoint) {
+          state.pendingPoint = hit;
+          showToast("Punto A fijado. Haz clic en el segundo punto B.");
+        } else {
+          const p1 = state.pendingPoint;
+          const rawDist = Math.hypot(hit[0] - p1[0], hit[1] - p1[1], hit[2] - p1[2]);
+          state.measurements.push({ p1, p2: hit, rawDist });
+          state.pendingPoint = null;
+          renderMeasureList();
+          showToast(`Medición: ${(rawDist * state.metersPerUnit).toFixed(2)} m`);
+        }
+      }
+    });
+
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      stopTour();
+      state.anim = null;
+      const factor = Math.exp(e.deltaY * 0.0011);
+      if (state.mode === "orbit") {
+        state.orbitDist = Math.max(0.4, Math.min(120, state.orbitDist * factor));
+        updateCamFromOrbit();
+      } else {
+        const step = -Math.sign(e.deltaY) * 0.45;
+        const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+        state.camPos[0] += Math.sin(state.yaw) * cp * step;
+        state.camPos[1] += sp * step;
+        state.camPos[2] -= Math.cos(state.yaw) * cp * step;
+        updateTargetFromFPS();
+      }
+    }, { passive: false });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT") return;
+      const k = e.key.toLowerCase();
+      keys.add(k);
+      if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
+        stopTour();
+        state.anim = null;
+      }
+      if (k === "escape" && state.measureActive) setMeasureMode(false);
+    });
+    window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+
+    // Botones y controles del UI
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    document.getElementById("btn-toggle-panel").addEventListener("click", (e) => {
+      const panel = document.getElementById("inspector");
+      const hidden = panel.classList.toggle("collapsed");
+      e.currentTarget.classList.toggle("active", !hidden);
+    });
+
+    document.getElementById("btn-mode-orbit").addEventListener("click", () => setNavMode("orbit"));
+    document.getElementById("btn-mode-fps").addEventListener("click", () => setNavMode("fps"));
+    document.getElementById("btn-measure").addEventListener("click", () => setMeasureMode(!state.measureActive));
+    document.getElementById("btn-measure-panel").addEventListener("click", () => setMeasureMode(!state.measureActive));
+    document.getElementById("btn-tour").addEventListener("click", toggleTour);
+    document.getElementById("btn-play-tour-panel").addEventListener("click", toggleTour);
+
+    document.querySelectorAll("[data-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => applyCameraPreset(btn.dataset.preset));
+    });
+
+    function setFov(deg) {
+      state.fovDeg = deg;
+      document.getElementById("sl-fov").value = deg;
+      document.getElementById("val-fov").textContent = `${deg}°`;
+      const mm = Math.round(18 / Math.tan((deg * Math.PI) / 360));
+      document.getElementById("stat-lens").textContent = `${mm} mm`;
+      document.querySelectorAll("[data-fov]").forEach((b) =>
+        b.classList.toggle("active", parseInt(b.dataset.fov, 10) === deg)
+      );
+    }
+    document.querySelectorAll("[data-fov]").forEach((b) =>
+      b.addEventListener("click", () => setFov(parseInt(b.dataset.fov, 10)))
+    );
+    document.getElementById("sl-fov").addEventListener("input", (e) => setFov(parseInt(e.target.value, 10)));
+
+    document.getElementById("sl-speed").addEventListener("input", (e) => {
+      state.moveSpeed = parseFloat(e.target.value);
+      document.getElementById("val-speed").textContent = `${state.moveSpeed.toFixed(1)} m/s`;
+    });
+
+    document.getElementById("btn-eye-height").addEventListener("click", () => {
+      const floorY = state.bbox.min[1];
+      state.camPos[1] = floorY + 1.65;
+      state.pitch = 0;
+      setNavMode("fps");
+      updateTargetFromFPS();
+      showToast("Cámara nivelada a altura peatonal (1.65 m)");
+    });
+
+    document.getElementById("btn-reframe").addEventListener("click", () => applyCameraPreset("perspective"));
+
+    document.getElementById("btn-flip-y").addEventListener("click", () => {
+      state.flipY = !state.flipY;
+      state.forceSort = true;
+      updateAlignSliders();
+    });
+
+    document.getElementById("btn-reset-align").addEventListener("click", () => {
+      state.flipY = false;
+      state.pitchDeg = state.rollDeg = state.yawDeg = 0;
+      state.forceSort = true;
+      updateAlignSliders();
+    });
+
+    ["pitch", "roll", "yaw"].forEach((axis) => {
+      document.getElementById(`sl-${axis}`).addEventListener("input", (e) => {
+        state[`${axis}Deg`] = parseFloat(e.target.value);
+        document.getElementById(`val-${axis}`).textContent = `${state[`${axis}Deg`]}°`;
+        state.forceSort = true;
+      });
+    });
+
+    document.getElementById("sl-splat-scale").addEventListener("input", (e) => {
+      state.splatScale = parseFloat(e.target.value);
+      document.getElementById("val-splat-scale").textContent = `${state.splatScale.toFixed(2)}×`;
+    });
+
+    document.getElementById("sl-exposure").addEventListener("input", (e) => {
+      state.exposure = parseFloat(e.target.value);
+      document.getElementById("val-exposure").textContent = state.exposure.toFixed(2);
+    });
+
+    document.getElementById("btn-grid").addEventListener("click", (e) => {
+      state.showGrid = !state.showGrid;
+      e.currentTarget.classList.toggle("active", state.showGrid);
+    });
+
+    document.getElementById("btn-load-demo").addEventListener("click", () => {
+      loadDemoScene();
+      showToast("Pabellón Modernista Demo restaurado");
+    });
+
+    document.querySelectorAll(".swatch").forEach((sw) => {
+      sw.addEventListener("click", () => {
+        document.querySelectorAll(".swatch").forEach((s) => s.classList.remove("active"));
+        sw.classList.add("active");
+        const hex = sw.dataset.bg;
+        state.bgHex = hex;
+        state.bgRGB = [
+          parseInt(hex.slice(1, 3), 16) / 255,
+          parseInt(hex.slice(3, 5), 16) / 255,
+          parseInt(hex.slice(5, 7), 16) / 255,
+        ];
+      });
+    });
+
+    document.getElementById("btn-clear-measures").addEventListener("click", () => {
+      state.measurements = [];
+      state.pendingPoint = null;
+      renderMeasureList();
+    });
+
+    document.getElementById("btn-calibrate").addEventListener("click", () => {
+      const val = parseFloat(document.getElementById("input-calib-meters").value);
+      if (!val || val <= 0) {
+        showToast("Escribe una longitud real en metros (ej. 2.10)");
+        return;
+      }
+      if (state.measurements.length === 0) {
+        showToast("Primero mide una referencia (puerta, muro o columna) con la Regla 3D");
+        return;
+      }
+      const last = state.measurements[state.measurements.length - 1];
+      if (last.rawDist > 1e-6) {
+        state.metersPerUnit = val / last.rawDist;
+        renderMeasureList();
+        showToast(`Escala calibrada: 1 unidad = ${state.metersPerUnit.toFixed(3)} m`);
+      }
+    });
+
+    document.getElementById("btn-add-bm").addEventListener("click", () => {
+      const inp = document.getElementById("input-bm-name");
+      const name = inp.value.trim() || `Vista ${state.bookmarks.length + 1}`;
+      state.bookmarks.push({ name, pos: [...state.camPos], target: [...state.target] });
+      inp.value = "";
+      renderBookmarkList();
+      showToast(`Vista "${name}" guardada`);
+    });
+
+    document.getElementById("btn-screenshot").addEventListener("click", () => {
+      renderFrame(performance.now(), 0, true);
+      const a = document.createElement("a");
+      a.href = canvas.toDataURL("image/png");
+      a.download = `arch3d_render_${Date.now()}.png`;
+      a.click();
+      showToast("Captura PNG guardada");
+    });
+
+    document.getElementById("btn-export-splat").addEventListener("click", exportCurrentAsSplat);
+
+    // Carga de archivos por botón o drag-and-drop
+    const fileInput = document.getElementById("file-input");
+    document.getElementById("btn-upload").addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      try {
+        await loadFileBuffer(f.name, await f.arrayBuffer());
+      } catch (err) {
+        showToast("Error al leer archivo: " + err.message);
+      }
+      fileInput.value = "";
+    });
+
+    const dropOverlay = document.getElementById("drop-overlay");
+    let dragCounter = 0;
+    window.addEventListener("dragenter", (e) => {
+      e.preventDefault();
+      dragCounter++;
+      dropOverlay.classList.add("visible");
+    });
+    window.addEventListener("dragleave", () => {
+      dragCounter--;
+      if (dragCounter <= 0) { dragCounter = 0; dropOverlay.classList.remove("visible"); }
+    });
+    window.addEventListener("dragover", (e) => e.preventDefault());
+    window.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      dragCounter = 0;
+      dropOverlay.classList.remove("visible");
+      const f = e.dataTransfer.files[0];
+      if (!f) return;
+      try {
+        await loadFileBuffer(f.name, await f.arrayBuffer());
+      } catch (err) {
+        showToast("Error al leer archivo: " + err.message);
+      }
+    });
+
+    // ---------- Proyección 2D de líneas y etiquetas de medición ----------
+    function renderMeasurementOverlay(vp) {
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      const proj2D = (pt) => {
+        const c = M4.transformPoint(vp, pt);
+        if (c[3] <= 0.05) return null;
+        return [(c[0] * 0.5 + 0.5) * w, (0.5 - c[1] * 0.5) * h];
+      };
+
+      let svgHtml = "";
+      let divHtml = "";
+
+      if (state.pendingPoint) {
+        const p = proj2D(state.pendingPoint);
+        if (p) divHtml += `<div class="measure-dot" style="left:${p[0]}px;top:${p[1]}px;"></div>`;
+      }
+
+      for (let i = 0; i < state.measurements.length; i++) {
+        const m = state.measurements[i];
+        const a = proj2D(m.p1);
+        const b = proj2D(m.p2);
+        if (!a || !b) continue;
+        svgHtml += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#d89b48" stroke-width="2.2" stroke-dasharray="5 3" />`;
+        divHtml += `<div class="measure-dot" style="left:${a[0]}px;top:${a[1]}px;"></div>`;
+        divHtml += `<div class="measure-dot" style="left:${b[0]}px;top:${b[1]}px;"></div>`;
+        const mx = (a[0] + b[0]) * 0.5;
+        const my = (a[1] + b[1]) * 0.5;
+        const distM = (m.rawDist * state.metersPerUnit).toFixed(2);
+        divHtml += `<div class="measure-label" style="left:${mx}px;top:${my}px;">${distM} m</div>`;
+      }
+
+      svgOverlay.innerHTML = svgHtml;
+      htmlOverlay.innerHTML = divHtml;
+    }
+
+    // ---------- Bucle principal de renderizado WebGL2 ----------
+    let lastTime = performance.now();
+    let fpsAccum = 0, fpsFrames = 0;
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.floor(window.innerWidth * dpr));
+      const h = Math.max(1, Math.floor(window.innerHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+    }
+    window.addEventListener("resize", resize);
+
+    function stepMovement(dt) {
+      // Animación suave de presets/bookmarks
+      if (state.anim) {
+        const t = Math.min(1, (performance.now() - state.anim.start) / state.anim.dur);
+        const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        for (let i = 0; i < 3; i++) {
+          state.camPos[i] = state.anim.p0[i] + (state.anim.p1[i] - state.anim.p0[i]) * e;
+          state.target[i] = state.anim.t0[i] + (state.anim.t1[i] - state.anim.t0[i]) * e;
+        }
+        syncAnglesFromPose();
+        if (t >= 1) state.anim = null;
+        return;
+      }
+
+      // Tour guiado continuo
+      if (state.tourPlaying && state.bookmarks.length >= 2) {
+        const segDur = 3600;
+        const total = state.bookmarks.length;
+        const elapsed = performance.now() - state.tourStartTime;
+        const f = (elapsed / segDur) % total;
+        const i0 = Math.floor(f);
+        const i1 = (i0 + 1) % total;
+        const localT = f - i0;
+        const e = localT < 0.5 ? 4 * localT * localT * localT : 1 - Math.pow(-2 * localT + 2, 3) / 2;
+        const b0 = state.bookmarks[i0], b1 = state.bookmarks[i1];
+        for (let i = 0; i < 3; i++) {
+          state.camPos[i] = b0.pos[i] + (b1.pos[i] - b0.pos[i]) * e;
+          state.target[i] = b0.target[i] + (b1.target[i] - b0.target[i]) * e;
+        }
+        syncAnglesFromPose();
+        return;
+      }
+
+      // Teclas WASD / Q / E / Shift
+      let fwd = 0, right = 0, up = 0;
+      if (keys.has("w") || keys.has("arrowup")) fwd += 1;
+      if (keys.has("s") || keys.has("arrowdown")) fwd -= 1;
+      if (keys.has("d") || keys.has("arrowright")) right += 1;
+      if (keys.has("a") || keys.has("arrowleft")) right -= 1;
+      if (keys.has("e") || keys.has(" ")) up += 1;
+      if (keys.has("q")) up -= 1;
+
+      if (fwd !== 0 || right !== 0 || up !== 0) {
+        const spd = state.moveSpeed * (keys.has("shift") ? 2.4 : 1.0) * dt;
+        const fx = Math.sin(state.yaw), fz = -Math.cos(state.yaw);
+        const rx = Math.cos(state.yaw), rz = Math.sin(state.yaw);
+        const mx = (fx * fwd + rx * right) * spd;
+        const my = up * spd;
+        const mz = (fz * fwd + rz * right) * spd;
+        state.camPos[0] += mx; state.camPos[1] += my; state.camPos[2] += mz;
+        state.target[0] += mx; state.target[1] += my; state.target[2] += mz;
+      }
+    }
+
+    let lastRenderKey = "";
+
+    function renderFrame(now, dt, forceDraw = false) {
+      resize();
+      stepMovement(dt);
+
+      const curKey = `${canvas.width}|${canvas.height}|${state.splatCount}|${state.camPos[0].toFixed(4)},${state.camPos[1].toFixed(4)},${state.camPos[2].toFixed(4)}|${state.target[0].toFixed(4)},${state.target[1].toFixed(4)},${state.target[2].toFixed(4)}|${state.fovDeg}|${state.splatScale}|${state.exposure}|${state.showGrid}|${state.bgHex}|${state.flipY}|${state.pitchDeg}|${state.rollDeg}|${state.yawDeg}|${state.measurements.length}|${state.pendingPoint ? 1 : 0}|${state.metersPerUnit}`;
+      if (!forceDraw && !state.forceSort && curKey === lastRenderKey) {
+        return;
+      }
+      lastRenderKey = curKey;
+
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(state.bgRGB[0], state.bgRGB[1], state.bgRGB[2], 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+
+      const aspect = canvas.width / canvas.height;
+      const fovRad = (state.fovDeg * Math.PI) / 180;
+      const proj = M4.perspective(fovRad, aspect, 0.05, 400);
+      const view = M4.lookAt(state.camPos, state.target, [0, 1, 0]);
+      const model = getModelMatrix();
+      const mv = M4.multiply(view, model);
+      const vp = M4.multiply(proj, view);
+
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+      // 1. Rejilla métrica 1m de referencia en el suelo
+      if (state.showGrid) {
+        gl.useProgram(lineProg);
+        gl.uniformMatrix4fv(uLineMVP, false, vp);
+        gl.bindVertexArray(gridVao);
+        gl.drawArrays(gl.LINES, 0, gridVertexCount);
+      }
+
+      // 2. Renderizado 3D Gaussian Splatting ordenado back-to-front
+      if (state.splatCount > 0) {
+        sortSplats(mv);
+        gl.useProgram(splatProg);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texPosA); gl.uniform1i(uSplat.texPosA, 0);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texCovA); gl.uniform1i(uSplat.texCovA, 1);
+        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, texCovB); gl.uniform1i(uSplat.texCovB, 2);
+        gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, texColor); gl.uniform1i(uSplat.texColor, 3);
+
+        const fy = (0.5 * canvas.height) / Math.tan(fovRad * 0.5);
+        gl.uniform1i(uSplat.texWidth, TEX_WIDTH);
+        gl.uniformMatrix4fv(uSplat.modelView, false, mv);
+        gl.uniformMatrix4fv(uSplat.proj, false, proj);
+        gl.uniform2f(uSplat.viewport, canvas.width, canvas.height);
+        gl.uniform2f(uSplat.focal, fy, fy);
+        gl.uniform1f(uSplat.splatScale, state.splatScale);
+        gl.uniform1f(uSplat.exposure, state.exposure);
+
+        gl.bindVertexArray(splatVao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, state.splatCount);
+      }
+
+      // 3. Proyección 2D de mediciones métricas 3D
+      if (state.measurements.length > 0 || state.pendingPoint) {
+        renderMeasurementOverlay(vp);
+      } else if (svgOverlay.innerHTML !== "" || htmlOverlay.innerHTML !== "") {
+        svgOverlay.innerHTML = "";
+        htmlOverlay.innerHTML = "";
+      }
+
+      // Telemetría FPS
+      fpsAccum += dt;
+      fpsFrames++;
+      if (fpsAccum >= 0.45) {
+        document.getElementById("stat-fps").textContent = Math.round(fpsFrames / fpsAccum);
+        fpsAccum = 0;
+        fpsFrames = 0;
+      } else if (document.getElementById("stat-fps").textContent === "--") {
+        document.getElementById("stat-fps").textContent = "60";
+      }
+    }
+
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      renderFrame(now, dt);
+      requestAnimationFrame(loop);
+    }
+
+    // ---------- Inicialización ----------
+    setFov(54);
+    const params = new URLSearchParams(window.location.search);
+    const modelUrl = params.get("model") || DEFAULT_AUTO_MODEL;
+    if (modelUrl) {
+      loadFromUrl(modelUrl);
+    } else {
+      loadDemoScene();
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

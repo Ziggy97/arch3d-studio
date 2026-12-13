@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arch3d-studio"
+version = "1.0.0"
+description = "Pipeline de reconstrucción arquitectónica 3D fotorrealista (3D Gaussian Splatting + Mallas) a partir de fotos o video, con soporte para Google Colab gratis (T4) y visor web interactivo."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = [
+    "numpy>=1.24",
+    "Pillow>=10.0",
+    "scipy>=1.10",
+    "click>=8.1",
+    "rich>=13.0",
+]
+
+[project.optional-dependencies]
+gpu = [
+    "pycolmap-cuda12>=3.12",
+    "gsplat>=1.5.0",
+    "imageio>=2.34",
+    "tyro>=0.8",
+    "fused-ssim",
+]
+cpu-sfm = [
+    "pycolmap>=3.12",
+]
+mesh = [
+    "open3d>=0.18",
+    "trimesh>=4.0",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+arch3d = "arch3d.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["arch3d*"]

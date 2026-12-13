@@ -1,0 +1,12 @@
+# Dependencias GPU para Google Colab (T4 / L4 / A100) o PC con CUDA 12
+-r requirements.txt
+pycolmap-cuda12>=3.12
+gsplat>=1.5.0
+imageio>=2.34
+imageio[ffmpeg]
+tyro>=0.8
+pyyaml>=6.0
+tensorboard>=2.14
+scikit-learn>=1.3
+open3d>=0.18
+trimesh>=4.0

@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+.venv/
+venv/
+demo_pabellon/
+proyecto_3d/
+proyecto_arch3d/
+export_web/
+recorrido_web/
+.DS_Store
